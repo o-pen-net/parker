@@ -1,0 +1,168 @@
+{
+ "tracks": [
+  {
+   "index": 0,
+   "key": "william_tell",
+   "title": "Rossini: William Tell",
+   "private": false,
+   "file": "sounds/t_william_tell.mp3",
+   "bytes": 440425,
+   "crc32": 2420177215
+  },
+  {
+   "index": 1,
+   "key": "wheels",
+   "title": "The wheels on the bus",
+   "private": false,
+   "file": "sounds/t_wheels.mp3",
+   "bytes": 339070,
+   "crc32": 1481585381
+  },
+  {
+   "index": 2,
+   "key": "macdonald",
+   "title": "Old MacDonald had a farm",
+   "private": false,
+   "file": "sounds/t_macdonald.mp3",
+   "bytes": 360490,
+   "crc32": 3926453251
+  },
+  {
+   "index": 3,
+   "key": "twinkle",
+   "title": "Twinkle, twinkle, little star",
+   "private": false,
+   "file": "sounds/t_twinkle.mp3",
+   "bytes": 348474,
+   "crc32": 1862111605
+  },
+  {
+   "index": 4,
+   "key": "jingle",
+   "title": "Jingle bells",
+   "private": false,
+   "file": "sounds/t_jingle.mp3",
+   "bytes": 400457,
+   "crc32": 4036907403
+  },
+  {
+   "index": 5,
+   "key": "wish",
+   "title": "We wish you a merry Christmas",
+   "private": false,
+   "file": "sounds/t_wish.mp3",
+   "bytes": 400457,
+   "crc32": 404740263
+  },
+  {
+   "index": 6,
+   "key": "deck",
+   "title": "Deck the halls",
+   "private": false,
+   "file": "sounds/t_deck.mp3",
+   "bytes": 320261,
+   "crc32": 3024305677
+  },
+  {
+   "index": 7,
+   "key": "silent",
+   "title": "Silent night",
+   "private": false,
+   "file": "sounds/t_silent.mp3",
+   "bytes": 450351,
+   "crc32": 2110965772
+  },
+  {
+   "index": 8,
+   "key": "tannenbaum",
+   "title": "O Tannenbaum",
+   "private": false,
+   "file": "sounds/t_tannenbaum.mp3",
+   "bytes": 466286,
+   "crc32": 4029543234
+  }
+ ],
+ "report": {
+  "william_tell": {
+   "door_moves": 3,
+   "gate_moves": 6,
+   "light_moves": 81,
+   "large_changes": 28,
+   "cues": 48,
+   "seconds": 44.0,
+   "scored": true
+  },
+  "wheels": {
+   "door_moves": 2,
+   "gate_moves": 36,
+   "flashes": 8,
+   "beats": 70,
+   "cues": 187,
+   "seconds": 33.9,
+   "sections": 7
+  },
+  "macdonald": {
+   "door_moves": 2,
+   "gate_moves": 34,
+   "flashes": 7,
+   "beats": 71,
+   "cues": 216,
+   "seconds": 36.0,
+   "sections": 8
+  },
+  "twinkle": {
+   "door_moves": 2,
+   "gate_moves": 10,
+   "flashes": 0,
+   "beats": 56,
+   "cues": 124,
+   "seconds": 34.8,
+   "sections": 6
+  },
+  "jingle": {
+   "door_moves": 3,
+   "gate_moves": 5,
+   "light_moves": 49,
+   "large_changes": 8,
+   "cues": 45,
+   "seconds": 40.0,
+   "scored": true
+  },
+  "wish": {
+   "door_moves": 4,
+   "gate_moves": 30,
+   "flashes": 10,
+   "beats": 78,
+   "cues": 235,
+   "seconds": 40.0,
+   "sections": 6
+  },
+  "deck": {
+   "door_moves": 4,
+   "gate_moves": 28,
+   "flashes": 7,
+   "beats": 47,
+   "cues": 149,
+   "seconds": 32.0,
+   "sections": 5
+  },
+  "silent": {
+   "door_moves": 4,
+   "gate_moves": 46,
+   "flashes": 10,
+   "beats": 75,
+   "cues": 230,
+   "seconds": 45.0,
+   "sections": 7
+  },
+  "tannenbaum": {
+   "door_moves": 2,
+   "gate_moves": 15,
+   "flashes": 0,
+   "beats": 62,
+   "cues": 141,
+   "seconds": 46.6,
+   "sections": 6
+  }
+ }
+}

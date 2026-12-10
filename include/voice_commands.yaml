@@ -1,0 +1,99 @@
+# Voice commands (EXPERIMENTAL). Include this file from parker.yaml:
+#   packages:
+#     voice: !include include/voice_commands.yaml
+# The garage then listens, on the board and with no internet, for four phrases: "open doors", "close doors", "open
+# star", "close star". Each presses the same switch as the touch pads. The switch "Voice commands" is OFF until it is
+# switched on. The word listener (ESPHome micro_wake_word) crashed the prototype three times in one day; the cause is
+# not known. Needs four word models in voice_models/: open_doors, close_doors, open_star, close_star (.json + .tflite).
+
+globals:
+  - { id: voice_count, type: int, restore_value: no, initial_value: "0" }
+
+switch:
+  - platform: template
+    id: voice_on
+    name: "Voice commands"
+    icon: "mdi:microphone-message"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 40 }
+    optimistic: true
+    # OFF unless switched on. The prototype crashed three times in one day inside the word listener (ESPHome
+    # micro_wake_word / TensorFlow Lite: an abort in the variable store, and a jump into garbage in Invoke during a
+    # show). Not fixed, cause not proven: see docs/README.md, "Experimental".
+    restore_mode: RESTORE_DEFAULT_OFF
+
+text_sensor:
+  - platform: template
+    name: "Voice: words"                  # the phrases the garage listens for and what each does (for the control page)
+    icon: "mdi:microphone-message"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return std::string("open doors=Opens doors 1 to 5|close doors=Closes doors 1 to 5|open star=Opens the star gate|close star=Closes the star gate");'
+  - platform: template
+    id: voice_last
+    name: "Voice: last heard"
+    icon: "mdi:microphone-message"
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    name: "Word test: listening"
+    lambda: "return id(mww).is_running();"
+
+micro_wake_word:
+  id: mww
+  stop_after_detection: false      # keep listening after a word; by default the listener stops after its first catch
+  microphone:
+    microphone: garage_mic
+    channels: 0
+    gain_factor: 4
+  # Four phrases, no wake word before them. The listener rests while music or a show plays (interval below), so the
+  # music cannot trigger a phrase, and "Voice commands" switches it off altogether. The model files are not part of
+  # this repository: put your own in voice_models/ (docs/README.md, "Experimental").
+  models:
+    - model: voice_models/open_doors.json
+    - model: voice_models/close_doors.json
+    - model: voice_models/open_star.json
+    - model: voice_models/close_star.json
+  on_wake_word_detected:
+    - lambda: |-
+        ESP_LOGI("parker", "WORD HEARD: %s", wake_word.c_str());
+        if (!id(voice_on).state || shows::running() || id(music_show).is_running() || games::active() || millis() - games::st().ended_ms < 1500) return;
+        // the garage's own sound (a game's words, an animal) is never taken for a command: nothing heard
+        // while it plays or in the four seconds after counts (the interval that sets voice_deaf_ms runs twice a second)
+        if (id(voice_deaf_ms) != 0 && millis() - id(voice_deaf_ms) < 4000) return;
+        // (review T1-4) the amp's own report of the last piece of sound it played catches a short sound that fell between
+        // two passes of that interval; four seconds cover what the word models still remember (about 2.2 s) and more
+        { const int64_t last = audioclock::clock().end_us.load(); if (last != 0 && esp_timer_get_time() - last < 4000000) return; }
+        if (id(sync_measure).is_running() || fx::live().scene == fx::S_INSTALL) return;
+        if (id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) return;
+        std::string w = wake_word;
+        for (auto &ch : w) ch = (char) tolower(ch);
+        if (w == "open doors") id(sw_doors).turn_on();
+        else if (w == "close doors") id(sw_doors).turn_off();
+        else if (w == "open star") id(sw_gate).turn_on();
+        else if (w == "close star") id(sw_gate).turn_off();
+        else return;
+        id(voice_count) += 1;
+        id(voice_last).publish_state(w + " #" + to_string(id(voice_count)));
+
+
+interval:
+  # The word listener rests while music, a show or the delay measurement plays (so the garage's own sound cannot
+  # trigger a phrase, and a show has the processor to itself) and comes back a second after it is quiet again.
+  - interval: 500ms
+    then:
+      - lambda: |-
+          static uint32_t quiet_since = 0;
+          const uint32_t now = millis();
+          // The listener is stopped only for an update (and by the switches "Voice commands" and "Microphone"): stopping
+          // unloads the four word models and starting loads them again, and on the prototype a crash in the listener
+          // came after a show had been started and stopped a few times. While the garage makes a sound of its own, the
+          // listener keeps running and what it hears is thrown away (voice_deaf_ms, read by on_wake_word_detected).
+          const bool heavy = fx::live().scene == fx::S_INSTALL;
+          const bool sounding = games::active() || shows::running() || id(music_show).is_running() ||
+                                id(sync_measure).is_running() ||
+                                id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+          if (heavy || sounding) id(voice_deaf_ms) = now ? now : 1;
+          if (heavy) quiet_since = now;
+          if (heavy || !id(voice_on).state || !id(mic_on)) { if (id(mww).is_running()) id(mww).stop(); return; }
+          if (!id(mww).is_running() && now - quiet_since >= 1000 && now > 6000) id(mww).start();

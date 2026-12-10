@@ -1,0 +1,102 @@
+# Building and tools
+
+## Building it yourself
+
+You need Docker and Python 3. From the top folder:
+
+    cp secrets.yaml.example secrets.yaml     # then write your Wi-Fi name and password into it
+    ./build.sh 1.0.0
+
+`build.sh` compiles `parker.yaml` with ESPHome in Docker, builds the song pack and writes two files:
+
+- `dist/parker-<version>.bin`: everything for a new board in one file (bootloader, partition table, program, and the
+  song pack at the offset of the "sounds" partition in `partitions/parker.csv`). Write it at 0x0 over USB.
+- `dist/parker-<version>-update.bin`: the program alone, for updates over Wi-Fi.
+
+The first compile downloads the ESP-IDF tool chain and takes a while. Every push is built by GitHub Actions, and a tag
+like `v1.0.0` makes a release with both files.
+
+`secrets.yaml` is in `.gitignore`. A program built from `parker.yaml` contains your Wi-Fi password, so do not share the
+files you build. Without a `secrets.yaml`, `build.sh` makes one from the example (the release files are built this
+way): the board then cannot join a network, and about 90 seconds after it starts (ESPHome's `ap_timeout`) it opens
+its own open network "Parker". Join it with a phone, and the page that opens lets you choose your Wi-Fi; the board
+keeps that choice and uses it from then on. While nobody is on "Parker", a board that has not reached any Wi-Fi for 15
+minutes restarts and tries again.
+
+The same build by hand, without `build.sh`:
+
+    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:stable config parker.yaml
+    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:stable compile parker.yaml
+    python3 tools/make_pack.py          # writes dist/songs.pack
+
+The build lands in `.esphome/build/parker/build/`: `firmware.factory.bin` for the first install, `firmware.ota.bin`
+for updates over Wi-Fi.
+
+## First install over USB
+
+The first install, and any change of `partitions/parker.csv`, needs the USB cable: the flash layout cannot be changed
+over Wi-Fi. Connect the board's LEFT USB-C socket (the one with the USB-to-serial chip; the program also logs there).
+
+With `build.sh`'s full image, write `dist/parker-<version>.bin` at 0x0 with any ESP32 flasher, for example
+[Espressif's web flasher](https://espressif.github.io/esptool-js/). Or, after building by hand, run:
+
+    tools/flash_usb.sh /dev/ttyUSB0 check       # reads the chip, changes nothing
+    tools/flash_usb.sh /dev/ttyUSB0 all         # the program and the song pack
+
+The port name depends on your computer. `flash_usb.sh` runs `esptool` from the ESPHome image, writes
+`firmware.factory.bin` at 0x0 and the song pack at 0x710000, and leaves the settings area alone. `program` and
+`songs` write only one of the two.
+
+## Updates over Wi-Fi
+
+Program:
+
+    docker run --rm --network host -v "$PWD":/config ghcr.io/esphome/esphome:stable upload parker.yaml --device parker.local
+
+If `parker.local` does not resolve, use the address your router gave the board. After an update, leave Parker
+powered for at least a minute: if the new program does not keep running, the board goes back to the previous one by
+itself. "Program slot" on the control page changes with every update that took.
+
+Song pack (the program must already run on the board):
+
+    python3 tools/send_pack.py parker.local dist/songs.pack
+
+Parker takes a pack only while nothing plays or moves. If the transfer breaks off, Parker has no songs until
+the pack is sent again; everything else keeps working. Do not send a program update while a pack is coming in.
+
+Neither update path has a password: anyone on your home network can send a program or a song pack. Add a password to
+`ota:` in `parker.yaml` if your network is shared.
+
+## Storage map
+
+`storage_map.py` writes the "Storage map" reading (what takes the flash space) into `parker.yaml` from a saved
+compile log:
+
+    docker run ... compile parker.yaml 2>&1 | tee compile.log; python3 tools/storage_map.py compile.log
+
+then compile once more.
+
+## Previews on the computer
+
+The light code also builds on a computer (`g++`), to look at every effect, scene and show without the board. From
+the top folder:
+
+    g++ -std=gnu++17 -O2 -Itests/stubs -o tools/host tools/host.cpp            # frames of every effect, scene and show
+    python3 tools/sheets.py                                                    # pictures of them (needs Pillow and numpy)
+    g++ -std=gnu++17 -O1 -Itests/stubs -o tools/games_lights_bin tools/games_lights.cpp && python3 tools/games_lights.py
+
+The tests are in [tests/](../tests/README.md).
+
+## The tools
+
+| | |
+|---|---|
+| `test.sh` | builds and runs all the tests (see [tests/](../tests/README.md)) |
+| `flash_usb.sh` | first install over USB |
+| `make_pack.py` | builds the song pack from `sounds-src/music/shows/index.json` and the tracks in `sounds/` |
+| `send_pack.py` | sends a song pack to Parker over Wi-Fi |
+| `storage_map.py` | writes the storage map reading from a compile log |
+| `make_test_sounds.py` | makes the short sounds (beep, tune, silence, sync, tok) |
+| `parker_state.py` | prints Parker's readings for a while, presses nothing |
+| `host.cpp`, `sheets.py` | the light effects, scenes and shows on a computer, and picture sheets of them |
+| `games_lights.cpp`, `games_lights.py` | what the games paint on the 22 lights, as picture sheets |

@@ -1,0 +1,2536 @@
+# Parker: firmware (ESPHome) for Parker, a toy garage for 1:64 cars by O-pen. Two motors (doors and star gate), four
+# light strips, two small screens (the eyes), two touch pads, a microphone and a speaker, and Parker's own control
+# page.
+#
+# Board: ESP32-S3 with two USB-C sockets (N16R8). Pins (see docs/README.md for the full table):
+#   door motor GPIO4, gate motor GPIO5, strips GPIO6 (small bays, 6 LEDs), GPIO7 (star garage, 4),
+#   GPIO15 (top floor, star wing, 6), GPIO16 (top floor, back wall, 6), touch pads GPIO1 (doors) and GPIO2 (gate),
+#   screen 1 on I2C GPIO8 (SDA) / GPIO9 (SCL), screen 2 on GPIO13 (SDA) / GPIO14 (SCL),
+#   microphone SCK 12 / WS 11 / SD 10, amplifier BCLK 17 / LRC 18 / DIN 21.
+#
+# Build and install: see tools/README.md. The control page is at http://parker.local/
+
+esphome:
+  name: parker
+  friendly_name: Parker
+  includes:
+    - include/audio_tap.h              # test aid: raw mic sound on TCP port 7777
+    - include/eyes.h                   # the eye shapes and expressions, one eye per screen
+    - include/lights_fx.h              # the light effects of all four strips and the scenes across them
+    - include/show_engine.h            # plays a music show's cues against the clock
+    - include/show_data.h              # the shows (written by sounds-src/music/make_shows.py)
+    - include/boot_info.h              # why the board last restarted
+    - include/sync_probe.h             # measures the speaker's delay with the microphone
+    - include/audio_clock.h            # the music's own clock: which moment of the track is coming out of the speaker now
+    - include/eyes_art.h               # two small stored pictures for the screens: a bell and a little car
+    - include/eyes_show.h              # the screens as performers in a show (conductor, bells, car, moon, snow ...)
+    - include/engine_rec.h             # "Borrow my engine": records a few seconds from the microphone, plays them back
+    - include/weather.h                # today's weather for the clock and weather screens (asks open-meteo.com)
+    - include/stage_art.h              # stored pictures for the games' screens
+    - include/stage.h                  # the screens in the games: clock, weather, engine, last car home, deliveries
+    - include/zoo_art.h                # stored pictures of the twelve animals
+    - include/zoo.h                    # the screens in the Animals game
+    # the twelve fruits (2026-12-06): zoo.h itself includes zoo_fruit.h at its end; listed here, after it, so the files are copied into the build
+    - include/zoo_fruit_art.h          # the twelve fruits' stored pictures (2026-12-06)
+    - include/zoo_fruit.h              # the twelve fruits: things 12 to 23 of the animals game
+    - include/zoo_more_art.h           # the second helping (things 24 to 35): stored pictures
+    - include/zoo_more.h               # six more animals and six more fruits; zoo_fruit.h includes it at its end
+    # the picture engine shared by the animals game and the William Tell show (story.h). story.h includes the
+    # animals' pictures itself; listed after it so the file is copied into the build
+    - include/story.h                  # the picture engine
+    - include/animals_art.h            # the animals' sets and poses, drawn by zoo2.h, zoo3.h and story_tell.h
+    # the first twelve animals of the game, drawn on the same engine: zoo.h includes
+    # zoo2.h itself; listed here so the files are copied into the build
+    - include/zoo2_art.h
+    - include/zoo2.h
+    # the lion, elephant, owl and fish, drawn the same way; zoo.h includes zoo3.h itself
+    - include/zoo3_art.h
+    - include/zoo3.h
+    # "One Wheel Short": the screens of the William Tell show, on the same engine
+    - include/story_tell_art.h
+    - include/story_tell.h
+    - include/games.h                  # the games' director: stages, lights, what each asks of doors, gate and sound
+    - include/sound_pack.h             # the songs' own storage area: finds the songs, receives a new pack over WiFi
+    - include/sound_volume.h           # the volume setting as the player's own volume
+  on_boot:
+    # First, before any part has been set up: hook the microphone's samples. Doing this later, with the microphone
+    # already running on its own task (as it was since 2026-11-27), can crash at start-up: the list of hooks is
+    # rebuilt while that task is walking it (review 2026-12-05).
+    - priority: 900
+      then:
+        - lambda: 'pack::begin();'                # the songs area (sound_pack.h)
+        - lambda: 'id(garage_mic).add_data_callback([](const std::vector<uint8_t> &d) { if (!id(mic_on)) return; audiotap::feed(d); syncprobe::feed(d, millis()); engine::feed(d, millis()); });'
+        # and the amp's report of every piece of sound it has played: the shows' clock (audio_clock.h)
+        - lambda: 'id(amp).add_audio_output_callback([](uint32_t frames, int64_t at_us) { audioclock::on_frames(frames, at_us); });'
+    - priority: -100
+      then:
+        # silence, first thing: it takes the amp's three lines so they stop floating. With this played 3.5 s after the
+        # start there was still crackling for a moment at start-up, then two clicks (the amp waking and resting).
+        - media_player.speaker.play_on_device_media_file:
+            media_file: snd_silence
+            announcement: true
+        # review A1 (2026-12-06): with "Microphone" off the loudness meter is stopped here, about a second after the
+        # start, not only after the doors and the gate have closed (it was running for those seconds before)
+        - lambda: 'if (!id(mic_on)) id(mic_level).stop();'
+        - lambda: 'id(ota_running).publish_state(false);'
+        - script.execute: boot_hello     # the bay strip shows that the garage has just started, and why
+        - delay: 1s
+        - lambda: 'id(doors_level) = id(doors_closed_pos).state / 100.0f; id(gate_level) = id(gate_shut_pos).state / 100.0f;'
+        # One motor after the other (2026-12-06): both starting in the same instant is the heaviest moment for the
+        # supply; on a weak one (a computer's USB port) the board restarted right here, and an update that restarts
+        # in its first minute is thrown away. The doors close and finish (their hold and ease-off included), then
+        # the gate. Only this order at start-up changed; the two scripts and their settings are as they were.
+        - script.execute: { id: doors_move, open: false }
+        - script.wait: doors_move
+        - script.execute: { id: gate_move, open: false }
+        - delay: 2s
+        - media_player.volume_set:      # the player follows the volume setting from power-up
+            id: sounds
+            volume: !lambda 'return soundvol::volume_for(id(sound_volume).state);'
+        # "Microphone" off (a privacy setting): the loudness meter, which
+        # started the microphone when the board started, is stopped again right here, and the word listener is not started.
+        - lambda: 'if (!id(mic_on)) id(mic_level).stop();'
+        - delay: 500ms
+        # mic data line (GPIO 10): weak pull-down, so an unplugged mic reads silence instead of noise picked up by the
+        # floating pin (INMP441 datasheet: SD wants a pull-down anyway). Set after the I2S driver has claimed the pin.
+        - lambda: 'gpio_pullup_dis(GPIO_NUM_10); gpio_pulldown_en(GPIO_NUM_10);'
+        - lambda: 'audiotap::begin();'
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  partitions: partitions/parker.csv     # two 3.5 MiB program slots and one 8.5 MiB area for the songs (2026-12-06)
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+# The log goes out of the board's serial socket (the one with the USB-to-serial chip), not the chip's own USB:
+# on the prototype's board only that socket still works, and the browser installer reads its log there.
+logger:
+  hardware_uart: UART0
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Parker"
+
+captive_portal:
+
+# The clock (for the clock screens) comes from the internet's time servers. The time zone is set here, UTC by
+# default: change it to yours before you install.
+time:
+  - platform: sntp
+    id: garage_clock
+    timezone: UTC                 # set yours, e.g. Europe/London or America/New_York
+
+# The weather is fetched by weather.h on its own task; this entry is here so the build includes the encrypted web
+# client and the list of trusted certificates that it uses.
+http_request:
+  verify_ssl: true
+
+# While an update comes in, the main loop is busy with it, so the lights (and the screens) are drawn from here:
+# every strip is a blue progress bar that fills from its first LED, green when the update is in (then the board restarts and the
+# bay strip says hello), red if it failed.
+ota:
+  - platform: esphome
+    on_begin:
+      - lambda: |-
+          // did the update cut a move or a show short? Only then does a failed update shut things afterwards (G1-5)
+          if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // review T1-6
+          id(ota_cut_doors) = id(doors_move).is_running();
+          id(ota_cut_gate) = id(gate_move).is_running() || (shows::gate().engaged && !shows::gate().resting);
+          id(ota_cut_test) = id(doors_test).is_running();
+          id(ota_cut_a_move) = shows::running() || id(music_show).is_running() || shows::motors().closing;
+          id(doors_test).stop(); id(music_show).stop();   // nothing may carry on by itself after the update
+          shows::stop();
+          if (shows::motors().session) {                         // a show had the eyes: they go back now, the show is over
+            auto c = id(eyes_mode).make_call(); c.set_index(id(show_eyes_before)); c.perform();
+            shows::motors().session = false;
+          }
+          shows::motors().want_doors = -1; shows::motors().want_gate = -1;
+          games::stop(millis());
+          id(ota_running).publish_state(true);
+          syncprobe::disarm(); id(sync_measure).stop();
+          eyeshow::set_act(eyeshow::NONE, millis());
+          fx::live().blank = false;
+          shows::gate_drop();                                    // nothing may keep moving or pushing while the update
+          id(doors_move).stop(); id(gate_move).stop();           // has the main loop: scripts off, both motors let go
+          id(servo_doors).detach(); id(servo_gate).detach();
+          fx::live().install = 0.0f;
+          fx::live().scene = fx::S_INSTALL;
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          for (auto *l : strips) {
+            auto c = l->turn_on();
+            c.set_brightness(0.6f);
+            c.set_transition_length(0);
+            c.set_effect("Play together");
+            c.perform();
+            l->loop();
+          }
+    on_progress:
+      - lambda: |-
+          fx::live().install = x / 100.0f;
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          for (auto *l : strips) l->loop();
+          if (!id(eye_a).is_failed()) id(eye_a).update();
+          if (!id(eye_b).is_failed()) id(eye_b).update();
+    on_end:
+      - lambda: |-
+          fx::live().install = 1.0f;
+          fx::live().scene = fx::S_INSTALL_OK;
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          for (auto *l : strips) { delay(40); l->loop(); }
+          // Green for half a second, then dark BEFORE the restart (2026-12-06). LEDs keep the last colour they were
+          // sent right through a restart: 22 of them lit while the WiFi starts up and the motors are powered was
+          // enough to dip a weak supply (a computer's USB port), and an update whose first start ends in a restart
+          // is thrown away. Seen twice on the prototype. The green start-up light still says "restarted after an update".
+          delay(500);
+          fx::live().scene = fx::S_BLACK;
+          for (int k = 0; k < 2; k++) for (auto *l : strips) { delay(20); l->loop(); }
+    on_error:
+      - lambda: |-
+          // After a failed update that cut a move or a show short: shut what stood open. A motor that was cut off in the
+          // middle of a move counts as open, wherever its script had got to, so it is closed for certain (G2-7). The
+          // note is used once: an update that fails before it has begun must not act on an older one (G2-5).
+          if (id(ota_cut_doors)) id(doors_are_open) = true;
+          if (id(ota_cut_gate)) id(gate_is_open) = true;
+          if (id(ota_cut_a_move)) shows::close_all();            // a show: both
+          else {                                                 // otherwise only the motor that was in the middle of something
+            if (id(ota_cut_doors) || id(ota_cut_test)) shows::motors().want_doors = 0;
+            if (id(ota_cut_gate)) shows::motors().want_gate = 0;
+          }
+          id(ota_cut_a_move) = false; id(ota_cut_doors) = false; id(ota_cut_gate) = false; id(ota_cut_test) = false;
+          id(ota_running).publish_state(false);
+          fx::live().scene = fx::S_INSTALL_FAIL;
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          for (auto *l : strips) { delay(40); l->loop(); }
+
+web_server:
+  port: 80
+  version: 3
+  # Parker's own control page, stored on the board. The two files are served as /0.css and /0.js; the empty
+  # URLs switch ESPHome's stock page off. Source: web/.
+  css_include: "web/app.css"
+  css_url: ""
+  js_include: "web/app.js"
+  js_url: ""
+  sorting_groups:
+    - id: sg_garage              # the everyday controls, first on the page
+      name: "Parker"
+      sorting_weight: -100
+
+globals:
+  - { id: show_eyes_before, type: int, restore_value: no, initial_value: "0" }
+  - { id: show_track, type: int, restore_value: no, initial_value: "0" }
+  - { id: sync_i, type: int, restore_value: no, initial_value: "0" }
+  - { id: show_on_audio_clock, type: bool, restore_value: no, initial_value: "false" }
+  - { id: show_light_only, type: bool, restore_value: no, initial_value: "false" }   # a light show: no motor moves during it
+  - { id: eyes_idle_act, type: int, restore_value: no, initial_value: "0" }           # the scene the screens show when idle (0 = eyes)
+  - { id: sync_last, type: int, restore_value: no, initial_value: "-1" }
+  - { id: doors_are_open, type: bool, restore_value: no, initial_value: "false" }
+  - { id: gate_is_open, type: bool, restore_value: no, initial_value: "false" }
+  - { id: blink_until, type: uint32_t, restore_value: no, initial_value: "0" }
+  # door motor: where it was last sent (-1 .. 1), and the move in progress
+  - { id: doors_level, type: float, restore_value: no, initial_value: "0.67" }
+  - { id: doors_from, type: float, restore_value: no, initial_value: "0.67" }
+  - { id: doors_to, type: float, restore_value: no, initial_value: "0.67" }
+  - { id: doors_i, type: int, restore_value: no, initial_value: "0" }
+  - { id: doors_n, type: int, restore_value: no, initial_value: "1" }
+  - { id: doors_sweep, type: bool, restore_value: no, initial_value: "false" }   # this move is a sweep, not jumps
+  - { id: doors_test_done, type: int, restore_value: no, initial_value: "0" }
+  - { id: ota_cut_a_move, type: bool, restore_value: no, initial_value: "false" }
+  # which game had the touch pads when a finger went down (0 = none): a tap counts for that owner only (G1-3)
+  - { id: pad_doors_owner, type: uint32_t, restore_value: no, initial_value: "0" }
+  - { id: pad_star_owner, type: uint32_t, restore_value: no, initial_value: "0" }
+  - { id: ota_cut_doors, type: bool, restore_value: no, initial_value: "false" }
+  - { id: ota_cut_gate, type: bool, restore_value: no, initial_value: "false" }
+  - { id: stop_quiet, type: bool, restore_value: no, initial_value: "false" }
+  - { id: mic_on, type: bool, restore_value: no, initial_value: "true" }        # follows the switch "Microphone", which remembers its own state
+  - { id: pack_ended_flag, type: bool, restore_value: no, initial_value: "false" }
+  - { id: voice_deaf_ms, type: uint32_t, restore_value: no, initial_value: "0" }   # when the garage last made a sound of its own or ran a game
+  - { id: show_tell, type: bool, restore_value: no, initial_value: "false" }       # "One Wheel Short" has the screens (William Tell)
+  - { id: show_has_zoo, type: bool, restore_value: no, initial_value: "false" }     # a story show has put a picture of the animals game on the screens
+  - { id: pad_doors_down, type: uint32_t, restore_value: no, initial_value: "0" }     # when the finger went down (about)
+  - { id: pad_star_down, type: uint32_t, restore_value: no, initial_value: "0" }
+  - { id: ota_cut_test, type: bool, restore_value: no, initial_value: "false" }
+  # eyes: a short reaction (eyes::Mode) shown in Auto until eye_react_until (ms)
+  - { id: eye_react_mode, type: int, restore_value: no, initial_value: "0" }
+  - { id: eye_react_until, type: uint32_t, restore_value: no, initial_value: "0" }
+  # gate motor: where it was last sent (-1 .. 1), and the move in progress
+  - { id: gate_level, type: float, restore_value: no, initial_value: "0.4" }
+  - { id: gate_from, type: float, restore_value: no, initial_value: "0.4" }
+  - { id: gate_to, type: float, restore_value: no, initial_value: "0.4" }
+  - { id: gate_i, type: int, restore_value: no, initial_value: "0" }
+  - { id: gate_n, type: int, restore_value: no, initial_value: "1" }
+
+# Voice commands (EXPERIMENTAL, off by default): the word listener and its four phrases are in voice_commands.yaml,
+# which is left out of the build unless the line below is uncommented. It needs your own word models in
+# voice_models/ (see docs/README.md, "Experimental"). The listener crashed the prototype three times in one day.
+#packages:
+#  voice: !include include/voice_commands.yaml
+
+# ---- motors ----------------------------------------------------------------------------------------------------
+output:
+  - { platform: ledc, id: out_doors, pin: GPIO4, frequency: 50 Hz }
+  - { platform: ledc, id: out_gate, pin: GPIO5, frequency: 50 Hz }
+
+servo:
+  - id: servo_doors
+    output: out_doors
+    # No slow sweep. A hobby servo pushes in proportion to how far its target is from where it stands, so a
+    # target that creeps along (the old 3 s sweep) never gets its full strength and stalls on the bar.
+    # The move is made in jumps instead: see doors_move and the two "Setup: doors move" numbers.
+    transition_length: 0s
+    auto_detach_time: 0s
+  - id: servo_gate
+    output: out_gate
+    # No built-in sweep (at 1.5 s the gate was slow and stopped half way). The script
+    # gate_move walks the target itself over "Setup: gate move time (s)", in 20 ms steps.
+    transition_length: 0s
+    auto_detach_time: 0s
+
+# End points, in percent of the motor's full swing (-100 .. 100). Set them once on the web page; they are kept.
+number:
+  - platform: template
+    id: doors_closed_pos
+    name: "Setup: doors closed position"
+    entity_category: config
+    min_value: -100
+    max_value: 100
+    step: 1
+    mode: box
+    initial_value: 70
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_open_pos
+    name: "Setup: doors open position"
+    entity_category: config
+    min_value: -100
+    max_value: 100
+    step: 1
+    mode: box
+    initial_value: -70
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_steps
+    name: "Setup: doors move in jumps"
+    entity_category: config
+    min_value: 1
+    max_value: 10
+    step: 1
+    mode: box
+    initial_value: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_pause
+    name: "Setup: doors pause after a jump (ms)"
+    entity_category: config
+    min_value: 0
+    max_value: 1500
+    step: 50
+    mode: box
+    initial_value: 300
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_open_time
+    name: "Setup: doors open time (s, 0 = jumps)"
+    entity_category: config
+    min_value: 0
+    max_value: 6
+    step: 0.1
+    mode: box
+    initial_value: 0
+    restore_value: true
+    optimistic: true
+  # The doors closed too hard and slapped every time: closing in one jump lets them drop.
+  # A sweep lowers them on the bar instead. Opening must stay a jump: with a sweep longer than about 0.5 s door 5 no
+  # longer opens fully (the motor pushes in proportion to how far it still has to go, and a creeping target never
+  # asks for full strength). So the one "move time" became two; before this, one setting did both directions.
+  - platform: template
+    id: doors_close_time
+    name: "Setup: doors close time (s, 0 = jumps)"
+    entity_category: config
+    min_value: 0
+    max_value: 6
+    step: 0.1
+    mode: box
+    initial_value: 0.6
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_hold
+    name: "Setup: doors hold at the end (ms)"
+    entity_category: config
+    min_value: 100
+    max_value: 3000
+    step: 50
+    mode: box
+    initial_value: 400
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_test_cycles
+    name: "Test: doors cycles to run"
+    entity_category: config
+    min_value: 1
+    max_value: 200
+    step: 1
+    mode: box
+    initial_value: 10
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_test_gap
+    name: "Test: doors wait between moves (s)"
+    entity_category: config
+    min_value: 0.5
+    max_value: 20
+    step: 0.5
+    mode: box
+    initial_value: 1.5
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: bays_brightness
+    name: "Setup: bay lights brightness (%)"
+    entity_category: config
+    min_value: 5
+    max_value: 100
+    step: 5
+    mode: box
+    initial_value: 100
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: fx_speed
+    name: "Setup: light effects speed (%)"
+    entity_category: config
+    min_value: 10
+    max_value: 400
+    step: 10
+    mode: box
+    initial_value: 100
+    restore_value: true
+    optimistic: true
+  # How long after "play" the speaker is really heard. The show clock starts this much later, so lights meant for a
+  # note land on it. "Setup: measure sound delay" finds it with the microphone and writes it here.
+  - platform: template
+    id: show_sound_delay
+    name: "Setup: show sound delay (ms)"
+    entity_category: config
+    min_value: 0
+    max_value: 800
+    step: 5
+    mode: box
+    initial_value: 200
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: doors_ease
+    name: "Setup: doors ease off at the end"
+    entity_category: config
+    min_value: 0
+    max_value: 10
+    step: 1
+    mode: box
+    initial_value: 2
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: gate_shut_pos
+    name: "Setup: gate shut position"
+    entity_category: config
+    min_value: -100
+    max_value: 100
+    step: 1
+    mode: box
+    initial_value: 80
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: gate_open_pos
+    name: "Setup: gate open position"
+    entity_category: config
+    min_value: -100
+    max_value: 100
+    step: 1
+    mode: box
+    initial_value: -80
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: gate_move_time
+    name: "Setup: gate move time (s, 0 = jump)"
+    entity_category: config
+    min_value: 0
+    max_value: 3
+    step: 0.1
+    mode: box
+    initial_value: 0.5
+    restore_value: true
+    optimistic: true
+
+  - platform: template
+    id: sound_volume
+    name: "Setup: sound volume (%)"
+    icon: "mdi:volume-medium"
+    min_value: 0
+    # Volume boost (settings over 100 %). The player can
+    # only turn sound down, so on that day every stored sound was raised by 9 dB (they had 19 dB of room) and this
+    # scale was shifted by the same 9 dB: 100 % sounds as it did before, 120 % is 9 dB louder than the old maximum.
+    # One step of 5 % is about 2.5 dB (the player's scale is 49 dB from 0 to 1): see volume_for() in voice_msg.h.
+    max_value: 120
+    step: 5
+    initial_value: 70
+    restore_value: true
+    optimistic: true
+    on_value:
+      - media_player.volume_set:
+          id: sounds
+          volume: !lambda 'return soundvol::volume_for(x);'
+
+  # the place for the weather: 0 and 0 = none set, nothing is asked. Sent to open-meteo.com rounded to 2 decimals.
+  - platform: template
+    id: weather_lat
+    name: "Setup: weather latitude"
+    icon: "mdi:latitude"
+    entity_category: config
+    min_value: -90
+    max_value: 90
+    step: 0.01
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+  - platform: template
+    id: weather_lon
+    name: "Setup: weather longitude"
+    icon: "mdi:longitude"
+    entity_category: config
+    min_value: -180
+    max_value: 180
+    step: 0.01
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+
+select:
+  - platform: template
+    id: eyes_mode
+    name: "Eyes"
+    icon: "mdi:eye"
+    optimistic: true
+    restore_value: true
+    initial_option: "Auto"
+    # the order must match eyes::Mode in eyes.h. From "Little car" on, the screens show one of the shows' little scenes
+    # instead of eyes whenever no show is running; the interval "screens when idle" below keeps them moving.
+    options: ["Auto", "Demo (all of them)", "Look around", "Happy", "Wink", "Surprised", "Love", "Angry", "Sad", "Sleepy", "Cross-eyed", "Dizzy",
+              "Little car", "Moon and star", "Bells", "Snow", "Music box", "Marble",
+              "Clock", "Weather"]          # 18 and 19: stage.h draws them (the cuckoo car; the pigeon on the roof)
+  - platform: template
+    id: doors_fx
+    name: "Setup: bay lights effect when the doors open"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "Door colours"
+    options: ["Door colours", "Rainbow", "Rainbow, slow", "Running light", "Breathe", "Party", "Traffic light", "Twinkle", "Fireworks", "Scanner", "Colour wipe", "Candle",
+              "Comet", "Police", "Ocean", "Fire", "Sparkle", "Heartbeat", "Colour fade", "Theatre", "Bounce", "Aurora", "Race start"]
+  # >>> tracks: select (written by sounds-src/music/make_shows.py, do not edit between the marks)
+  - platform: template
+    id: music_track
+    name: "Music: track"
+    icon: "mdi:music"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 28 }
+    optimistic: true
+    restore_value: true
+    initial_option: "Rossini: William Tell"
+    options:
+      - "Rossini: William Tell"
+      - "The wheels on the bus"
+      - "Old MacDonald had a farm"
+      - "Twinkle, twinkle, little star"
+      - "Jingle bells"
+      - "We wish you a merry Christmas"
+      - "Deck the halls"
+      - "Silent night"
+      - "O Tannenbaum"
+  # <<< tracks: select
+  # All 22 LEDs as one line round the garage.
+  # Picking a scene turns the four strips on with the effect "Play together", which draws the scene (lights_fx.h);
+  # "Off" turns them off. The order must match fx::Scene. A strip changed by hand leaves the scene; when the last
+  # one has left, the select goes back to "Off" (interval below).
+  - platform: template
+    id: lights_scene
+    name: "Lights: play together"
+    icon: "mdi:string-lights"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 20 }
+    optimistic: false                      # the action below publishes the choice, and only when it was taken
+    options: ["Off", "Round and round", "Rainbow river", "Ping pong", "Fill up", "One by one", "Up and down", "Police", "Fireworks",
+              "Heartbeat", "Ocean", "Fire", "Sunrise", "Disco", "Sparkle", "Race start", "Music meter", "Shuffle"]
+    set_action:
+      - lambda: |-
+          if (shows::running()) return;                      // a music show has the lights: the choice is not taken
+          const int k = (int) id(lights_scene).index_of(x.c_str()).value_or(0);
+          id(lights_scene).publish_state(id(lights_scene).option_at(k));
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          for (auto *l : strips) {
+            if (k == 0) { auto c = l->turn_off(); c.perform(); continue; }
+            auto c = l->turn_on();
+            c.set_effect("Play together");
+            c.perform();
+          }
+          if (k) { fx::live().scene = k; fx::live().blank = false; }
+
+script:
+  # The garage has just started (so it can be seen from outside that the board is installing something or
+  # restarting): a light runs along the small bays for 2.5 s. Its colour says why it started:
+  # white = power switched on, green = restarted after an update, orange = the power dipped, purple = the program
+  # stopped and restarted itself. (In safe mode the program does not run, so nothing lights up.)
+  - id: boot_hello
+    mode: restart
+    then:
+      - light.turn_on:
+          id: light_bays
+          brightness: 60%
+          red: !lambda "return bootinfo::kind() == bootinfo::RESTART ? 0.1f : 1.0f;"
+          green: !lambda "return bootinfo::kind() == bootinfo::POWER_ON || bootinfo::kind() == bootinfo::RESTART ? 1.0f : (bootinfo::kind() == bootinfo::POWER_DIP ? 0.45f : 0.15f);"
+          blue: !lambda "return bootinfo::kind() == bootinfo::POWER_ON || bootinfo::kind() == bootinfo::CRASH ? 1.0f : (bootinfo::kind() == bootinfo::RESTART ? 0.25f : 0.0f);"
+          transition_length: 0s
+      - light.turn_on: { id: light_bays, effect: "Comet" }
+      - delay: 2500ms
+      - light.turn_off: { id: light_bays, transition_length: 300ms }
+  # Measure the speaker's delay: five short tones, each timed by the microphone (sync_probe.h). The middle value goes
+  # into "Setup: show sound delay (ms)". Needs a quiet room for those eight seconds.
+  - id: sync_measure
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: "return shows::running() || id(music_show).is_running() || id(doors_move).is_running() || id(gate_move).is_running() || id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || !id(mic_on);"      # also refused with "Microphone" off
+          then:
+            - logger.log: "sound delay: not measured, something is playing or moving"
+            - script.stop: sync_measure
+      - lambda: 'for (auto &r : syncprobe::probe().results) r = -1; id(sync_i) = 0;'
+      - repeat:
+          count: 5
+          then:
+            - lambda: 'audioclock::reset(); syncprobe::arm(millis());'
+            - media_player.speaker.play_on_device_media_file:
+                media_file: snd_sync
+                announcement: true
+            - delay: 1500ms
+            - lambda: |-
+                syncprobe::probe().results[id(sync_i) % 5] = syncprobe::probe().result;
+                {
+                  const int r = (int) syncprobe::probe().result;
+                  const int64_t first = audioclock::clock().first_us.load();
+                  const int from_first = (r >= 0 && first > 0) ? (int) ((int64_t) syncprobe::probe().t_cmd.load() + r - first / 1000) : -1;
+                  ESP_LOGI("parker", "sound delay, try %d: heard %d ms after the play command, %d ms after the amp's first sample", id(sync_i) + 1, r, from_first);
+                }
+                id(sync_i) += 1;
+      - lambda: |-
+          const int m = syncprobe::median();
+          id(sync_last) = m;
+          ESP_LOGI("parker", "sound delay: middle value %d ms", m);
+          // 8 ms off for the microphone's own hand-over. Written only if the tries agreed and the value fits the setting.
+          if (m >= 8 && m - 8 <= 800) { auto c = id(show_sound_delay).make_call(); c.set_value((float) (m - 8)); c.perform(); }
+          else id(sync_last) = -1;
+  # >>> tracks: script (written by sounds-src/music/make_shows.py, do not edit between the marks)
+  - id: play_track
+    mode: restart
+    parameters: { n: int }
+    then:
+      - lambda: |-
+          // the song comes from the songs area, by its key (show_data.h, sound_pack.h)
+          if (n < 0 || n >= shows::N_SHOWS) return;
+          const audio::AudioFile *f = pack::file(shows::TRACK_KEY[n]);
+          if (f == nullptr) { ESP_LOGW("songs", "song %s is not in the song pack", shows::TRACK_KEY[n]); return; }
+          id(sounds).play_file(f, true, false);
+  # <<< tracks: script
+  # ---- music shows: any track can play as a show. The shows are cue lists made from the music (show_data.h),
+  # played by the 20 ms interval further down.
+  - id: music_show
+    mode: restart
+    then:
+      - if:
+          # A show is played only to the file it was made from: the song must be in the song pack under its key
+          # with the same length and CRC-32 (show_data.h). Otherwise nothing starts, least of all a motor.
+          condition:
+            lambda: |-
+              const int t = (int) id(music_track).active_index().value_or(0);
+              return t < 0 || t >= shows::N_SHOWS || pack::file_for_show(shows::TRACK_KEY[t], shows::TRACK_BYTES[t], shows::TRACK_CRC[t]) == nullptr;
+          then:
+            - lambda: 'ESP_LOGW("songs", "no show: this track is not in the song pack, or is not the file its show was made from");'
+            - script.stop: music_show
+      - lambda: |-
+          // remember the eyes once per session: not again when a second show is started over the first
+          if (!shows::motors().session) id(show_eyes_before) = id(eyes_mode).active_index().value_or(0);
+          shows::motors().session = true;
+          id(show_track) = (int) id(music_track).active_index().value_or(0);
+          shows::stop();
+          eyeshow::set_act(eyeshow::NONE, millis());         // whatever the last show left on the screens
+          if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // also a story's picture (review T1-6)
+      - if:
+          condition: { lambda: "return id(show_track) < 0 || id(show_track) >= shows::N_SHOWS || shows::SHOWS[id(show_track)].n_cues == 0;" }
+          then:
+            - lambda: |-
+                ESP_LOGW("songs", "no show: this track has no cues");
+                auto c = id(eyes_mode).make_call(); c.set_index(id(show_eyes_before)); c.perform();
+                shows::motors().session = false;
+          else:
+            - lambda: 'audioclock::reset();'
+            - script.execute: { id: play_track, n: !lambda "return id(show_track);" }
+            # The show starts when the first sound has really been played, and from then on follows the music's own
+            # clock (the show player keeps it in step). If the amp reports nothing within 1.5 s, it starts on the
+            # old fixed wait instead.
+            - wait_until:
+                condition: { lambda: "return audioclock::started();" }
+                timeout: 1500ms
+            - if:                 # no sound came out: no show (review of the storage split, P1-4)
+                condition: { lambda: "return !audioclock::started();" }
+                then:
+                  - lambda: |-
+                      ESP_LOGW("songs", "no show: the music did not start");
+                      auto c = id(eyes_mode).make_call(); c.set_index(id(show_eyes_before)); c.perform();
+                      shows::motors().session = false;
+                  - media_player.stop: sounds
+                  - script.stop: music_show
+            - lambda: |-
+                const int32_t p = audioclock::pos_ms(esp_timer_get_time());
+                id(show_on_audio_clock) = p >= 0;
+                shows::start(&shows::SHOWS[id(show_track)], millis() - (p > 0 ? (uint32_t) p : 0));
+                if (id(show_light_only) && id(light_show_opens).state) { shows::motors().want_gate = 1; shows::motors().want_doors = 1; }
+  # an animal's own sound (sources: THIRD_PARTY.md)
+  - id: play_sfx
+    mode: restart
+    parameters:
+      a: int
+    then:
+      - lambda: |-
+          static const audio::AudioFile *const A[18] = {id(a_cow), id(a_chicken), id(a_pig), id(a_dinosaur), id(a_dog), id(a_cat), id(a_duck), id(a_horse), id(a_sheep), id(a_rabbit), id(a_goat), id(a_frog),
+                                                        id(a_lion), id(a_elephant), id(a_monkey), id(a_bee), id(a_owl), id(a_fish)};      // games::THING_SFX
+          if (a < 0 || a >= 18) return;
+          audioclock::reset();
+          id(sounds).play_file(A[a], true, false);
+  - id: music_song
+    mode: restart
+    then:
+      - lambda: 'games::stop(millis());'
+      - script.stop: music_show
+      - if:
+          condition: { lambda: "return shows::running() || shows::motors().session;" }
+          then:                        # a show was on: it ends properly first (lights, eyes, doors and gate shut)
+            - lambda: 'shows::motors().session = true;'
+            - lambda: 'shows::stop(); shows::close_all();'
+            - script.execute: show_cleanup
+      - script.execute: { id: play_track, n: !lambda "return (int) id(music_track).active_index().value_or(0);" }
+  # one of the games' spoken lines (the clips: sounds-src/voice/make_voice.py)
+  - id: say_clip
+    mode: restart
+    parameters:
+      clip: int
+    then:
+      - lambda: |-
+          // >>> voice clips: table (written by sounds-src/voice/make_yaml.py, do not edit between the marks)
+          static const audio::AudioFile *const V[55] = {
+            id(v_en_d1), id(v_en_d2), id(v_en_d3), id(v_en_d4), id(v_en_d5), id(v_en_n1), id(v_en_n2), id(v_en_n3), id(v_en_n4), id(v_en_n5), id(v_en_w0), id(v_en_w1), id(v_en_w2), id(v_en_w3), id(v_en_w4), id(v_en_w5), id(v_en_w6), id(v_en_w7), id(v_en_sleep), id(v_en_a0), id(v_en_a1), id(v_en_a2), id(v_en_a3), id(v_en_a4), id(v_en_a5), id(v_en_a6), id(v_en_a7), id(v_en_a8), id(v_en_a9), id(v_en_a10), id(v_en_a11), id(v_en_f0), id(v_en_f1), id(v_en_f2), id(v_en_f3), id(v_en_f4), id(v_en_f5), id(v_en_f6), id(v_en_f7), id(v_en_f8), id(v_en_f9), id(v_en_f10), id(v_en_f11), id(v_en_a12), id(v_en_a13), id(v_en_a14), id(v_en_a15), id(v_en_a16), id(v_en_a17), id(v_en_f12), id(v_en_f13), id(v_en_f14), id(v_en_f15), id(v_en_f16), id(v_en_f17)};
+          // <<< voice clips: table
+          if (clip < 0 || clip >= games::N_CLIPS) return;
+          audioclock::reset();
+          id(sounds).play_file(V[clip], true, false);
+  # the end of any show, by itself or stopped: lights off, the eyes as they were. Doors and gate are shut by the show
+  # player (it is asked with shows::close_all() and presses the switches when each motor is free).
+  - id: show_cleanup
+    mode: restart
+    then:
+      - lambda: 'if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;'      # a story's picture leaves the screens
+      - light.turn_off: light_bays
+      - light.turn_off: light_star
+      - light.turn_off: light_top_star
+      - light.turn_off: light_top_back
+      - lambda: |-
+          if (!shows::motors().session) return;              // no show had the eyes: leave them as they are
+          auto c = id(eyes_mode).make_call(); c.set_index(id(show_eyes_before)); c.perform();
+          shows::motors().session = false;
+  - id: show_stop
+    mode: restart
+    then:
+      - script.stop: sync_measure
+      - lambda: 'syncprobe::disarm();'
+      - lambda: 'if (shows::running()) shows::motors().session = true;'   # a show has the eyes
+      # a light show is stopped without moving anything: also in its first second and a half, while it waits for the
+      # music to start (noted here, before the script that waits is stopped: review 2026-12-05, G2-4)
+      - lambda: 'id(stop_quiet) = id(show_light_only) && (shows::running() || id(music_show).is_running());'
+      - script.stop: music_show
+      - lambda: |-
+          const bool quiet = id(stop_quiet);
+          shows::stop();
+          if (!quiet) shows::close_all();                // doors, then the gate 0.4 s later, each when its motor is free
+          id(show_light_only) = false;
+      - media_player.stop: sounds
+      - script.execute: show_cleanup
+  # a 3 s hold on either touch pad: if anything is open, close everything; if all is shut, open everything
+  - id: all_toggle
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: "return id(doors_are_open) || id(gate_is_open);"
+          then:
+            - switch.turn_off: sw_doors
+            - switch.turn_off: sw_gate
+          else:
+            - switch.turn_on: sw_doors
+            - switch.turn_on: sw_gate
+  - id: doors_move
+    mode: restart
+    parameters:
+      open: bool
+    then:
+      - globals.set: { id: doors_are_open, value: !lambda "return open;" }
+      - if:
+          condition: { lambda: "return open;" }
+          then:
+            - light.turn_on:
+                id: light_bays
+                brightness: !lambda "return id(bays_brightness).state / 100.0f;"
+                effect: !lambda "return std::string(id(doors_fx).current_option());"
+      # the move. "Setup: doors move time" above 0: a smooth sweep over that many seconds, in small steps every 20 ms
+      # (this is the old slow way; a slow sweep gives a hobby servo less strength, so it is here to find the limit).
+      # Move time 0: N equal jumps with a pause after each: 1 jump = straight there at full strength, 5 = about a door at a time.
+      - lambda: |-
+          id(doors_from) = id(doors_level);
+          id(doors_to) = (open ? id(doors_open_pos).state : id(doors_closed_pos).state) / 100.0f;
+          id(doors_i) = 0;
+          float t = open ? id(doors_open_time).state : id(doors_close_time).state;   // opening and closing each have their own time
+          id(doors_sweep) = t > 0.0f;
+          id(doors_n) = t > 0.0f ? (int) (t * 1000.0f / 20.0f + 0.5f) : (int) id(doors_steps).state;
+          if (id(doors_n) < 1) id(doors_n) = 1;
+      - repeat:
+          count: !lambda "return id(doors_n);"
+          then:
+            - lambda: |-
+                id(doors_i) += 1;
+                id(doors_level) = id(doors_from) + (id(doors_to) - id(doors_from)) * id(doors_i) / (float) id(doors_n);
+                id(servo_doors).write(id(doors_level));
+            - delay: !lambda "return id(doors_sweep) ? (uint32_t) 20 : (uint32_t) id(doors_pause).state;"
+      # Do not keep pushing at the end of the swing: hold briefly so the bar gets there, then ease back a few steps so the
+      # crank's pin is not pressed against the end of the yoke slot (that was the 2 s of buzzing at "closed"), then rest.
+      # The bar's flat parts hold the doors by themselves, so the motor can let go (no buzz, no heat).
+      - delay: !lambda "return (uint32_t) id(doors_hold).state;"
+      - lambda: |-
+          float ease = id(doors_ease).state / 100.0f;
+          if (ease > 0.0f) {
+            id(doors_level) = id(doors_to) + (id(doors_to) > 0 ? -ease : ease);
+            id(servo_doors).write(id(doors_level));
+          }
+      - delay: 250ms
+      - servo.detach: servo_doors
+      - if:
+          condition: { lambda: "return !open;" }
+          then:
+            - light.turn_off: light_bays
+  # open and close the doors N times in a row, to see whether the drive ever stalls
+  - id: doors_test
+    mode: restart
+    then:
+      - lambda: |-
+          if (!games::active()) return;               // the test moves the doors by itself: no game may be waiting on them
+          games::stop(millis());
+          auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
+      - lambda: 'id(doors_test_done) = 0;'
+      - repeat:
+          count: !lambda "return (int) id(doors_test_cycles).state;"
+          then:
+            - script.execute: { id: doors_move, open: true }
+            - script.wait: doors_move
+            - delay: !lambda "return (uint32_t) (id(doors_test_gap).state * 1000.0f);"
+            - script.execute: { id: doors_move, open: false }
+            - script.wait: doors_move
+            - delay: !lambda "return (uint32_t) (id(doors_test_gap).state * 1000.0f);"
+            - lambda: |-
+                id(doors_test_done) += 1;
+                ESP_LOGI("parker", "doors test: %d of %d cycles done", id(doors_test_done), (int) id(doors_test_cycles).state);
+  - id: gate_move
+    mode: restart
+    parameters:
+      open: bool
+    then:
+      - globals.set: { id: gate_is_open, value: !lambda "return open;" }
+      - if:
+          condition: { lambda: "return open;" }
+          then:
+            - light.turn_on: { id: light_star, brightness: 100%, red: 60%, green: 25%, blue: 100% }
+      - lambda: |-
+          id(gate_from) = id(gate_level);
+          id(gate_to) = (open ? id(gate_open_pos).state : id(gate_shut_pos).state) / 100.0f;
+          id(gate_i) = 0;
+          id(gate_n) = (int) (id(gate_move_time).state * 1000.0f / 20.0f + 0.5f);
+          if (id(gate_n) < 1) id(gate_n) = 1;
+      - repeat:
+          count: !lambda "return id(gate_n);"
+          then:
+            - lambda: |-
+                id(gate_i) += 1;
+                id(gate_level) = id(gate_from) + (id(gate_to) - id(gate_from)) * id(gate_i) / (float) id(gate_n);
+                id(servo_gate).write(id(gate_level));
+            - delay: 20ms
+      - delay: 800ms
+      - if:
+          condition: { lambda: "return !open;" }
+          then:
+            # shut: the arm is clear of the gate, the gate rests by its own weight, the motor can rest
+            - servo.detach: servo_gate
+            - light.turn_off: light_star
+      - if:
+          # open: with the switch on, the motor is released once the gate is up. A held servo keeps correcting against
+          # the gate's weight in tiny pulses (heard on both motors). Only keep this on if the gate
+          # stays up by itself.
+          condition: { lambda: "return open && id(gate_rest_open).state;" }
+          then:
+            - servo.detach: servo_gate
+
+switch:
+  - platform: template
+    id: eye_a_left
+    name: "Setup: screen 1 (GPIO 8 and 9) is the left eye"
+    icon: "mdi:eye-arrow-left"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: gate_rest_open
+    name: "Setup: gate motor rests when open"
+    icon: "mdi:sleep"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON      # on, with the MG90S and arm rev 11
+  # Privacy: off = the garage hears nothing. The microphone's driver is stopped (no samples are
+  # read from it), the word listener and the loudness meter are stopped, a recording for "Borrow my engine" and the
+  # sound delay measurement are refused, and the test stream is closed. The setting is kept over a restart; after a
+  # start the microphone runs for the second or so it takes the board to start, and nothing is done with what it
+  # delivers. This is a switch in the program: the microphone itself stays powered (unplug it for a hardware off).
+  - platform: template
+    id: mic_switch
+    name: "Microphone"
+    icon: "mdi:microphone-off"
+    # ON unless it was switched off (found on the garage, 2026-12-06: without this line a switch comes up "off" at
+    # the first start and runs its turn-off action, so the microphone was off after the flash). At every start the
+    # switch itself runs the action of its remembered state; the parts that are not set up yet are left alone then
+    # (the loudness meter starts by itself, and on_boot stops it again if the microphone is to be off).
+    restore_mode: RESTORE_DEFAULT_ON
+    lambda: 'return id(mic_on);'
+    turn_on_action:
+      - lambda: |-
+          id(mic_on) = true;
+          if (millis() < 4000) return;           // at a start
+          id(mic_level).start();                 // the word listener (voice_commands.yaml) comes back by itself within a second
+    turn_off_action:
+      - lambda: |-
+          id(mic_on) = false;
+          if (millis() < 4000) return;           // at a start: on_boot does the stopping
+          if (games::st().game == games::ENGINE && games::st().phase <= games::EP_WORK) games::stop(millis());    // a take in progress
+          syncprobe::disarm(); id(sync_measure).stop();
+          id(mic_level).stop();
+          audiotap::enabled = false;
+      # review A1: "off" is written to the chip at once (settings are otherwise written once a minute, so pulling the
+      # plug right after switching off brought the microphone back on)
+      - delay: 1s
+      - lambda: 'if (!id(mic_on)) global_preferences->sync();'
+  - platform: template
+    id: mic_tap
+    name: "Setup: microphone test stream"   # lets a computer on the home network read the raw microphone sound (port 7777); for tests only
+    icon: "mdi:access-point"
+    entity_category: config
+    restore_mode: ALWAYS_OFF
+    lambda: 'return audiotap::enabled;'
+    turn_on_action:
+      - lambda: 'audiotap::enabled = id(mic_on);'
+    turn_off_action:
+      - lambda: 'audiotap::enabled = false;'
+  - platform: template
+    id: pack_accept
+    name: "Songs: accept a new pack"      # on: the garage takes a new song pack on port 7778 (tools/send_pack.py); off again by itself
+    icon: "mdi:music-box-multiple"
+    entity_category: config
+    restore_mode: ALWAYS_OFF
+    lambda: 'return pack::st().accept;'
+    turn_on_action:
+      - lambda: 'pack::st().accept_seen = false; pack::st().accept = true;'      # the ten minutes count from now
+    turn_off_action:
+      - lambda: 'pack::st().accept = false;'
+  - platform: template
+    id: games_sound
+    name: "Games: sound"                  # the spoken delivery calls, the count words and the two wooden notes
+    icon: "mdi:account-voice"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: weather_speak
+    name: "Weather: speak"                # one short line when the weather is shown on request
+    icon: "mdi:account-voice"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: sleep_tight
+    name: "Last car home: say sleep tight"
+    icon: "mdi:account-voice"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: light_show_opens
+    name: "Setup: light show opens doors and gate first"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: sw_doors
+    name: "Doors 1 to 5"
+    icon: "mdi:garage-open-variant"
+    lambda: "return id(doors_are_open);"
+    turn_on_action:
+      - lambda: "id(eye_react_mode) = 3; id(eye_react_until) = millis() + 1500;"   # eyes: happy for 1.5 s (eyes::HAPPY)
+      - script.execute: { id: doors_move, open: true }
+    turn_off_action:
+      - script.execute: { id: doors_move, open: false }
+  - platform: template
+    id: sw_gate
+    name: "Star gate"
+    icon: "mdi:star"
+    lambda: "return id(gate_is_open);"
+    turn_on_action:
+      - lambda: "id(eye_react_mode) = 3; id(eye_react_until) = millis() + 1500;"   # eyes: happy for 1.5 s (eyes::HAPPY)
+      - script.execute: { id: gate_move, open: true }
+    turn_off_action:
+      - script.execute: { id: gate_move, open: false }
+
+button:
+  # 2026-12-06: writes the kept record of the last program crash to the log (see boot_info.h); changes nothing
+  - platform: template
+    name: "Setup: print last crash"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'bootinfo::print_crash();'
+  - platform: template
+    name: "Open doors 1 to 5"
+    icon: "mdi:garage-open-variant"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 1 }
+    on_press:
+      - switch.turn_on: sw_doors
+  - platform: template
+    name: "Close doors 1 to 5"
+    icon: "mdi:garage-variant"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 2 }
+    on_press:
+      - switch.turn_off: sw_doors
+  - platform: template
+    name: "Open star gate"
+    icon: "mdi:star"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 3 }
+    on_press:
+      - switch.turn_on: sw_gate
+  - platform: template
+    name: "Close star gate"
+    icon: "mdi:star-outline"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 4 }
+    on_press:
+      - switch.turn_off: sw_gate
+  - platform: template
+    name: "Open everything"
+    icon: "mdi:arrow-expand-all"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 5 }
+    on_press:
+      - switch.turn_on: sw_doors
+      - switch.turn_on: sw_gate
+  - platform: template
+    name: "Close everything"
+    icon: "mdi:arrow-collapse-all"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 6 }
+    on_press:
+      - switch.turn_off: sw_doors
+      - switch.turn_off: sw_gate
+  - platform: template
+    name: "Setup: measure sound delay"       # five short tones; the microphone times them (keep the room quiet)
+    icon: "mdi:timer-sync-outline"
+    entity_category: config
+    on_press:
+      - script.execute: sync_measure
+  - platform: template
+    name: "Music: play show"                 # the chosen track with lights, doors, star gate and eyes
+    icon: "mdi:party-popper"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 29 }
+    on_press:
+      - lambda: 'id(show_light_only) = false;'
+      - script.execute: music_show
+  # A light show: lights and screens in sync, the doors left as they are (the motors' sound can be too much). The
+  # same show without any door or gate move while it plays. If the switch below is on, doors and gate open
+  # once before the music starts and stay open afterwards.
+  - platform: template
+    name: "Music: play light show"
+    icon: "mdi:lightbulb-group"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 29 }
+    on_press:
+      - lambda: 'id(show_light_only) = true;'
+      - script.execute: music_show
+  - platform: template
+    name: "Music: play song"                 # the chosen track, sound only
+    icon: "mdi:music-note"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 30 }
+    on_press:
+      - script.execute: music_song
+  - platform: template
+    name: "Stop the show"
+    icon: "mdi:stop-circle-outline"
+    web_server: { sorting_group_id: sg_garage, sorting_weight: 8 }
+    on_press:
+      # Three cases. A show is on (or is still closing up): stopped as before, doors and gate shut. A game is on: it
+      # ends at once, its sound too, and nothing moves. Neither: only the sound stops; Stop never closes anything by
+      # itself (a second press after a game used to shut the doors: review 2026-12-05, G1-2).
+      - if:
+          condition: { lambda: "return shows::running() || id(music_show).is_running() || shows::motors().session;" }
+          then:
+            - lambda: 'games::stop(millis());'
+            - script.execute: show_stop
+          else:
+            - lambda: |-
+                games::stop(millis());
+                syncprobe::disarm(); id(sync_measure).stop();
+            - media_player.stop: sounds
+  # ---- the games. Each button only tells games.h; the 20 ms interval "games" below does the rest.
+  - platform: template
+    name: "Clock: show"                # the hourly act now: the car tows the pigeon's bed across
+    icon: "mdi:clock-outline"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::clock_show(millis());
+  - platform: template
+    name: "Weather: show"
+    icon: "mdi:weather-partly-cloudy"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          sky::ask_now(millis()); games::weather_show(millis());
+  - platform: template
+    name: "Engine: record"                # one take, then it plays back at once
+    icon: "mdi:record-circle-outline"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          if (!id(mic_on)) return;                    // "Microphone" is off: nothing is recorded
+          games::engine_record(millis());
+  - platform: template
+    name: "Engine: my car"
+    icon: "mdi:car-side"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::engine_play(millis(), engine::AS_RECORDED);
+  - platform: template
+    name: "Engine: big lorry"
+    icon: "mdi:truck"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::engine_play(millis(), engine::LORRY);
+  - platform: template
+    name: "Engine: tiny scooter"
+    icon: "mdi:scooter"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::engine_play(millis(), engine::SCOOTER);
+  - platform: template
+    name: "Engine: again"
+    icon: "mdi:replay"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::engine_again(millis());
+  - platform: template
+    name: "Last car home: start"
+    icon: "mdi:home-import-outline"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::lastcar_start(millis(), games::in_now());
+  - platform: template
+    name: "Last car home: home"
+    icon: "mdi:home-heart"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::lastcar_home(millis(), games::in_now());
+  - platform: template
+    name: "Delivery: door 1"
+    icon: "mdi:package-variant-closed"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::delivery_call(millis(), 0, games::in_now());
+  - platform: template
+    name: "Delivery: door 2"
+    icon: "mdi:package-variant-closed"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::delivery_call(millis(), 1, games::in_now());
+  - platform: template
+    name: "Delivery: door 3"
+    icon: "mdi:package-variant-closed"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::delivery_call(millis(), 2, games::in_now());
+  - platform: template
+    name: "Delivery: door 4"
+    icon: "mdi:package-variant-closed"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::delivery_call(millis(), 3, games::in_now());
+  - platform: template
+    name: "Delivery: door 5"
+    icon: "mdi:package-variant-closed"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::delivery_call(millis(), 4, games::in_now());
+  - platform: template
+    name: "Delivery: delivered"
+    icon: "mdi:package-variant-closed-check"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::delivery_done(millis());
+  - platform: template
+    name: "Delivery: count"
+    icon: "mdi:numeric"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL ||
+              shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
+          { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
+          games::count_next(millis(), games::in_now());
+  # ---- Animals: an animal on the screens with its move, its sound and its name. Nothing moves.
+  - platform: template
+    name: "Animal: cow"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 0);
+  - platform: template
+    name: "Animal: chicken"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 1);
+  - platform: template
+    name: "Animal: pig"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 2);
+  - platform: template
+    name: "Animal: dinosaur"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 3);
+  - platform: template
+    name: "Animal: dog"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 4);
+  - platform: template
+    name: "Animal: cat"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 5);
+  - platform: template
+    name: "Animal: duck"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 6);
+  - platform: template
+    name: "Animal: horse"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 7);
+  - platform: template
+    name: "Animal: sheep"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 8);
+  - platform: template
+    name: "Animal: rabbit"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 9);
+  - platform: template
+    name: "Animal: goat"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 10);
+  - platform: template
+    name: "Animal: frog"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_call(millis(), 11);
+  # ---- Fruits: things 12 to 23 of the same game; no sound of their own, only the name
+  - platform: template
+    name: "Fruit: apple"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 12);
+  - platform: template
+    name: "Fruit: banana"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 13);
+  - platform: template
+    name: "Fruit: orange"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 14);
+  - platform: template
+    name: "Fruit: strawberry"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 15);
+  - platform: template
+    name: "Fruit: grapes"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 16);
+  - platform: template
+    name: "Fruit: pear"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 17);
+  - platform: template
+    name: "Fruit: watermelon"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 18);
+  - platform: template
+    name: "Fruit: lemon"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 19);
+  - platform: template
+    name: "Fruit: cherry"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 20);
+  - platform: template
+    name: "Fruit: pineapple"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 21);
+  - platform: template
+    name: "Fruit: blueberry"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 22);
+  - platform: template
+    name: "Fruit: kiwi"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 23);
+  # ---- the second helping: things 24 to 35
+  - platform: template
+    name: "Animal: lion"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 24);
+  - platform: template
+    name: "Animal: elephant"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 25);
+  - platform: template
+    name: "Animal: monkey"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 26);
+  - platform: template
+    name: "Animal: bee"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 27);
+  - platform: template
+    name: "Animal: owl"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 28);
+  - platform: template
+    name: "Animal: fish"
+    icon: "mdi:paw"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 29);
+  - platform: template
+    name: "Fruit: peach"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 30);
+  - platform: template
+    name: "Fruit: plum"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 31);
+  - platform: template
+    name: "Fruit: raspberry"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 32);
+  - platform: template
+    name: "Fruit: mango"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 33);
+  - platform: template
+    name: "Fruit: coconut"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 34);
+  - platform: template
+    name: "Fruit: avocado"
+    icon: "mdi:fruit-cherries"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack
+          games::animals_call(millis(), 35);
+  # (there is no guessing play)
+  - platform: template
+    name: "Animal: again"
+    icon: "mdi:replay"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_again(millis());
+  - platform: template
+    name: "Animal: next"
+    icon: "mdi:skip-next"
+    on_press:
+      - lambda: |-
+          if (shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL || pack::uploading()) return;   // a show, an update or a new song pack has the garage (this game moves nothing, so the motors are not asked about)
+          games::animals_next(millis());
+  - platform: template
+    name: "Test: beep"
+    icon: "mdi:volume-high"
+    on_press:
+      - media_player.speaker.play_on_device_media_file:
+          media_file: snd_beep
+          announcement: true
+  - platform: template
+    name: "Test: tune"
+    icon: "mdi:music"
+    on_press:
+      - media_player.speaker.play_on_device_media_file:
+          media_file: snd_tune
+          announcement: true
+  - platform: template
+    name: "Test: music"
+    icon: "mdi:music-clef-treble"
+    on_press:
+      - lambda: |-
+          const audio::AudioFile *f = pack::file(shows::TRACK_KEY[0]);      // the first track of the song pack
+          if (f != nullptr) id(sounds).play_file(f, true, false);
+  - platform: template
+    name: "Test: stop sound"
+    icon: "mdi:volume-off"
+    on_press:
+      - media_player.stop: sounds
+  - platform: template
+    name: "Test: run doors cycles"
+    icon: "mdi:repeat"
+    on_press:
+      - script.execute: doors_test
+  - platform: template
+    name: "Test: stop doors cycles"
+    icon: "mdi:stop"
+    on_press:
+      - script.stop: doors_test
+      - script.execute: { id: doors_move, open: false }
+  - platform: template
+    name: "Good night"
+    icon: "mdi:weather-night"
+    on_press:
+      - if:
+          condition: { lambda: "return games::active();" }
+          then:
+            - lambda: 'games::stop(millis(), true);'       # the game's lights stay off
+            - media_player.stop: sounds
+      - lambda: 'games::st().lights_off_after = true;'    # also if it was stopped just before: nothing is lit again
+      - switch.turn_off: sw_doors
+      - switch.turn_off: sw_gate
+      - light.turn_off: light_top_star
+      - light.turn_off: light_top_back
+
+# ---- touch pads in the back wall (TTP223: output goes high while touched). Tap = its own door(s); hold 3 s = all -----------------------------------------
+text_sensor:
+  - platform: version
+    name: "Firmware"                      # ESPHome version and when this firmware was built
+    icon: "mdi:chip"
+    entity_category: diagnostic
+  # the games' state for the control page: published by the interval "games readings" when a value changes
+  - { platform: template, id: ts_game, name: "Game", icon: "mdi:gamepad-variant-outline", update_interval: never }
+  - { platform: template, id: ts_engine, name: "Engine: state", icon: "mdi:engine-outline", update_interval: never }
+  - { platform: template, id: ts_lastcar, name: "Last car home: stage", icon: "mdi:home-import-outline", update_interval: never }
+  - { platform: template, id: ts_delivery, name: "Delivery: state", icon: "mdi:package-variant-closed", update_interval: never }
+  - { platform: template, id: ts_animal, name: "Animal: state", icon: "mdi:paw", update_interval: never }
+  - { platform: template, id: ts_weather, name: "Weather: now", icon: "mdi:weather-partly-cloudy", update_interval: never }
+  - { platform: template, id: ts_weather_at, name: "Weather: updated", icon: "mdi:update", update_interval: never }
+  - { platform: template, id: ts_time, name: "Parker time", icon: "mdi:clock-outline", update_interval: never }
+  - { platform: template, id: ts_songs, name: "Songs", icon: "mdi:music-box-multiple", entity_category: diagnostic, update_interval: never }     # the song pack: how many, how full, or what is wrong
+  - platform: template
+    name: "Storage map"                   # what takes the space, in bytes (written by tools/storage_map.py before a build)
+    icon: "mdi:chart-pie"
+    entity_category: diagnostic
+    update_interval: 60s
+    # >>> storage map (written by tools/storage_map.py, do not edit between the marks)
+    lambda: |-
+      // the program slot's parts are measured at build time; the songs are what the song pack holds right now
+      static const char *const TITLE[] = {"Rossini: William Tell", "The wheels on the bus", "Old MacDonald had a farm", "Twinkle, twinkle, little star", "Jingle bells", "We wish you a merry Christmas", "Deck the halls", "Silent night", "O Tannenbaum"};
+      const uint32_t slot = 3670016, slot_used = 2246879;
+      char b[48];
+      snprintf(b, sizeof(b), "total=%u;used=%u;", (unsigned) (slot + pack::area()), (unsigned) (slot_used + pack::used()));
+      std::string s = std::string(b) + "Program=1600632;Page=48702;Voice words=0;Test sounds=136678;Game voices=460867";
+      for (int i = 0; i < shows::N_SHOWS; i++) {
+        const uint32_t n = pack::length(shows::TRACK_KEY[i]);
+        if (n) { snprintf(b, sizeof(b), "=%u", (unsigned) n); s += std::string(";Track: ") + TITLE[i] + b; }
+      }
+      return s;
+    # <<< storage map
+  - platform: template
+    name: "Program slot"                  # which of the two program slots runs (app0 or app1); it changes with every update over WiFi that took
+    icon: "mdi:chip"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'const esp_partition_t *p = esp_ota_get_running_partition(); return std::string(p != nullptr ? p->label : "?");'
+  - platform: template
+    id: last_restart
+    name: "Last restart"
+    icon: "mdi:restart"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return std::string(bootinfo::text());'
+
+debug:
+  update_interval: 15s
+
+binary_sensor:
+  - platform: template
+    id: ota_running
+    name: "Update running"                # on from the moment an update starts (the control page shows "Updating")
+    entity_category: diagnostic
+  # readings for the control page, so it shows these as facts and does not guess
+  # whether each screen answered when the board started (a screen that did not is never drawn until the next start)
+  - platform: template
+    name: "Screen 1 found (GPIO 8 and 9)"
+    entity_category: diagnostic
+    lambda: "return !id(eye_a).is_failed();"
+  - platform: template
+    name: "Screen 2 found (GPIO 13 and 14)"
+    entity_category: diagnostic
+    lambda: "return !id(eye_b).is_failed();"
+  - platform: template
+    name: "Microphone running"            # the microphone's driver is reading samples (off within a second of "Microphone" off)
+    entity_category: diagnostic
+    lambda: "return id(garage_mic).is_running();"
+  - platform: template
+    name: "Show running"
+    lambda: "return id(music_show).is_running() || shows::running() || shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing;"
+  - platform: template
+    name: "Sound playing"
+    lambda: "return id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;"
+  - platform: gpio
+    id: touch_doors
+    name: "Touch: doors"
+    pin: { number: GPIO1, mode: { input: true, pulldown: true } }
+    filters:
+      - delayed_on: 60ms
+      - delayed_off: 150ms
+    # a tap (finger off again within 3 s) flips the doors; a hold of 3 s opens or closes everything
+    on_click:
+      min_length: 30ms
+      max_length: 2900ms
+      then:
+        - lambda: |-
+            // the tap belongs to whoever had the pad when the finger went down: if a game began or ended while it
+            // was held, the tap does nothing at all (it must not shut the doors of a game that was just stopped)
+            // (every start and end of a game counts the serial number up, so the same game started again is another owner)
+            if (id(pad_doors_owner) != games::st().serial) return;
+            // a finger that was already down when the game began (the pad reports a touch 60 ms late): not a tap for it
+            if (games::active() && (int32_t) (games::st().g0 - id(pad_doors_down)) >= 0) return;
+            games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running();
+            if (games::pad_doors(millis(), gi)) return;                   // a game was waiting for this tap
+            id(sw_doors).toggle();
+    on_press:
+      - lambda: 'id(pad_doors_owner) = games::st().serial; id(pad_doors_down) = millis() - 90;'
+    on_multi_click:
+      - timing:
+          - ON for at least 3s
+        invalid_cooldown: 0ms          # a hold that follows a tap within a second counts too (default: ignored for 1 s)
+        then:
+          - lambda: |-
+              if (!games::active()) return;
+              games::stop(millis());                   // a game ends, with its sound
+              auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
+          - script.execute: all_toggle
+  - platform: gpio
+    id: touch_gate
+    name: "Touch: star gate"
+    pin: { number: GPIO2, mode: { input: true, pulldown: true } }
+    filters:
+      - delayed_on: 60ms
+      - delayed_off: 150ms
+    on_click:
+      min_length: 30ms
+      max_length: 2900ms
+      then:
+        - lambda: |-
+            if (id(pad_star_owner) != games::st().serial) return;         // as on the door pad
+            if (games::active() && (int32_t) (games::st().g0 - id(pad_star_down)) >= 0) return;
+            if (games::pad_star(millis())) return;                        // "Borrow my engine" has the star pad
+            id(sw_gate).toggle();
+    on_press:
+      - lambda: 'id(pad_star_owner) = games::st().serial; id(pad_star_down) = millis() - 90;'
+    on_multi_click:
+      - timing:
+          - ON for at least 3s
+        invalid_cooldown: 0ms          # a hold that follows a tap within a second counts too (default: ignored for 1 s)
+        then:
+          - lambda: |-
+              if (!games::active()) return;
+              games::stop(millis());                   // a game ends, with its sound
+              auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
+          - script.execute: all_toggle
+
+# ---- mic check (INMP441 on I2S). No voice yet: this only shows a level on the web page, so the mic and its six
+# solder joints can be proven before the mic goes behind the door block's cover. L/R is tied to ground = left channel.
+i2s_audio:
+  - id: i2s_mic
+    i2s_lrclk_pin: GPIO11        # WS
+    i2s_bclk_pin: GPIO12         # SCK
+  # amp (MAX98357A) on its own I2S port: LRC -> GPIO 18, BCLK -> GPIO 17, DIN -> GPIO 21; GAIN and SD left open (9 dB, mono mix)
+  - id: i2s_amp
+    i2s_lrclk_pin: GPIO18        # LRC
+    i2s_bclk_pin: GPIO17         # BCLK
+
+speaker:
+  - platform: i2s_audio
+    id: amp
+    i2s_audio_id: i2s_amp
+    i2s_dout_pin: GPIO21         # DIN
+    dac_type: external
+    channel: mono
+    sample_rate: 44100
+    bits_per_sample: 32bit       # 16-bit frames came out scrambled on this clone amp (loud and harsh at any level; cf. esphome#20095)
+    # A faint crackling from the speaker whenever nothing plays, none while music plays and none
+    # during an update. Half a second after a sound the driver used to give the amp's three lines back: undriven,
+    # they pick up whatever switches nearby (screens, lights, WiFi) and the amp turns that into crackle. With
+    # keep_alive the lines stay driven (clocks stopped, held steady) between sounds. A silent clip is played at
+    # start-up (on_boot) so this also holds before the first real sound.
+    keep_alive: true
+
+# Sound: one path, player -> amp. Beeps are short files like everything else, so one volume setting covers all.
+# Every file is stored with its peaks at -24 dB of full scale: even 100 % volume stays at a room level.
+# (2026-12-03: a buzzer left on GPIO 21 made every test loud and harsh; with it off, sound is clean.)
+media_player:
+  - platform: speaker
+    id: sounds
+    name: "Sounds"
+    announcement_pipeline:
+      speaker: amp
+      format: NONE               # all codecs: WAV test tones and the MP3 clips
+      num_channels: 1
+      sample_rate: 44100
+    volume_initial: 0.7
+    volume_max: 1.0
+    files:
+      - id: snd_beep
+        file: sounds/beep.wav      # two short beeps, peak -24 dBFS
+      - id: snd_tune
+        file: sounds/tune.wav      # rising jingle, peak -24 dBFS
+      - id: snd_sync
+        file: sounds/sync.mp3      # a short tone, for measuring the speaker's delay with the microphone
+      - id: snd_silence
+        file: sounds/silence.wav   # 0.15 s of nothing, played once at start-up so the amp's lines are taken and held
+      # >>> tracks: files (written by sounds-src/music/make_shows.py, do not edit between the marks)
+      # (none: the songs are in the songs area, see sound_pack.h and make_pack.py)
+      # <<< tracks: files
+      - id: snd_tok
+        file: sounds/tok.mp3       # two wooden notes: a delivery has landed
+      - id: a_cow
+        file: sounds/a_cow.mp3
+      - id: a_chicken
+        file: sounds/a_chicken.mp3
+      - id: a_pig
+        file: sounds/a_pig.mp3
+      - id: a_dinosaur
+        file: sounds/a_dinosaur.mp3
+      - id: a_dog
+        file: sounds/a_dog.mp3
+      - id: a_cat
+        file: sounds/a_cat.mp3
+      - id: a_duck
+        file: sounds/a_duck.mp3
+      - id: a_horse
+        file: sounds/a_horse.mp3
+      - id: a_sheep
+        file: sounds/a_sheep.mp3
+      - id: a_rabbit
+        file: sounds/a_rabbit.mp3
+      - id: a_goat
+        file: sounds/a_goat.mp3
+      - id: a_frog
+        file: sounds/a_frog.mp3
+      - id: a_lion
+        file: sounds/a_lion.mp3
+      - id: a_elephant
+        file: sounds/a_elephant.mp3
+      - id: a_monkey
+        file: sounds/a_monkey.mp3
+      - id: a_bee
+        file: sounds/a_bee.mp3
+      - id: a_owl
+        file: sounds/a_owl.mp3
+      - id: a_fish
+        file: sounds/a_fish.mp3
+      # >>> voice clips: files (written by sounds-src/voice/make_yaml.py, do not edit between the marks)
+      - id: v_en_d1
+        file: sounds/v_en_d1.mp3
+      - id: v_en_d2
+        file: sounds/v_en_d2.mp3
+      - id: v_en_d3
+        file: sounds/v_en_d3.mp3
+      - id: v_en_d4
+        file: sounds/v_en_d4.mp3
+      - id: v_en_d5
+        file: sounds/v_en_d5.mp3
+      - id: v_en_n1
+        file: sounds/v_en_n1.mp3
+      - id: v_en_n2
+        file: sounds/v_en_n2.mp3
+      - id: v_en_n3
+        file: sounds/v_en_n3.mp3
+      - id: v_en_n4
+        file: sounds/v_en_n4.mp3
+      - id: v_en_n5
+        file: sounds/v_en_n5.mp3
+      - id: v_en_w0
+        file: sounds/v_en_w0.mp3
+      - id: v_en_w1
+        file: sounds/v_en_w1.mp3
+      - id: v_en_w2
+        file: sounds/v_en_w2.mp3
+      - id: v_en_w3
+        file: sounds/v_en_w3.mp3
+      - id: v_en_w4
+        file: sounds/v_en_w4.mp3
+      - id: v_en_w5
+        file: sounds/v_en_w5.mp3
+      - id: v_en_w6
+        file: sounds/v_en_w6.mp3
+      - id: v_en_w7
+        file: sounds/v_en_w7.mp3
+      - id: v_en_sleep
+        file: sounds/v_en_sleep.mp3
+      - id: v_en_a0
+        file: sounds/v_en_a0.mp3
+      - id: v_en_a1
+        file: sounds/v_en_a1.mp3
+      - id: v_en_a2
+        file: sounds/v_en_a2.mp3
+      - id: v_en_a3
+        file: sounds/v_en_a3.mp3
+      - id: v_en_a4
+        file: sounds/v_en_a4.mp3
+      - id: v_en_a5
+        file: sounds/v_en_a5.mp3
+      - id: v_en_a6
+        file: sounds/v_en_a6.mp3
+      - id: v_en_a7
+        file: sounds/v_en_a7.mp3
+      - id: v_en_a8
+        file: sounds/v_en_a8.mp3
+      - id: v_en_a9
+        file: sounds/v_en_a9.mp3
+      - id: v_en_a10
+        file: sounds/v_en_a10.mp3
+      - id: v_en_a11
+        file: sounds/v_en_a11.mp3
+      - id: v_en_f0
+        file: sounds/v_en_f0.mp3
+      - id: v_en_f1
+        file: sounds/v_en_f1.mp3
+      - id: v_en_f2
+        file: sounds/v_en_f2.mp3
+      - id: v_en_f3
+        file: sounds/v_en_f3.mp3
+      - id: v_en_f4
+        file: sounds/v_en_f4.mp3
+      - id: v_en_f5
+        file: sounds/v_en_f5.mp3
+      - id: v_en_f6
+        file: sounds/v_en_f6.mp3
+      - id: v_en_f7
+        file: sounds/v_en_f7.mp3
+      - id: v_en_f8
+        file: sounds/v_en_f8.mp3
+      - id: v_en_f9
+        file: sounds/v_en_f9.mp3
+      - id: v_en_f10
+        file: sounds/v_en_f10.mp3
+      - id: v_en_f11
+        file: sounds/v_en_f11.mp3
+      - id: v_en_a12
+        file: sounds/v_en_a12.mp3
+      - id: v_en_a13
+        file: sounds/v_en_a13.mp3
+      - id: v_en_a14
+        file: sounds/v_en_a14.mp3
+      - id: v_en_a15
+        file: sounds/v_en_a15.mp3
+      - id: v_en_a16
+        file: sounds/v_en_a16.mp3
+      - id: v_en_a17
+        file: sounds/v_en_a17.mp3
+      - id: v_en_f12
+        file: sounds/v_en_f12.mp3
+      - id: v_en_f13
+        file: sounds/v_en_f13.mp3
+      - id: v_en_f14
+        file: sounds/v_en_f14.mp3
+      - id: v_en_f15
+        file: sounds/v_en_f15.mp3
+      - id: v_en_f16
+        file: sounds/v_en_f16.mp3
+      - id: v_en_f17
+        file: sounds/v_en_f17.mp3
+      # <<< voice clips: files
+
+microphone:
+  - platform: i2s_audio
+    id: garage_mic
+    i2s_audio_id: i2s_mic
+    i2s_din_pin: GPIO10          # SD
+    adc_type: external
+    pdm: false
+    channel: left
+    sample_rate: 16000
+    bits_per_sample: 32bit
+    correct_dc_offset: true      # the INMP441 output sits on a constant offset; without this the level reads about -36 dB in silence
+
+sensor:
+  - platform: template
+    name: "Test: doors cycles done"
+    icon: "mdi:counter"
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: 'return (float) id(doors_test_done);'
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+    update_interval: 10s
+  - platform: wifi_signal
+    name: "WiFi signal"
+    entity_category: diagnostic
+    update_interval: 15s
+  - platform: internal_temperature
+    name: "Board temperature"
+    entity_category: diagnostic
+    update_interval: 15s
+  - platform: debug
+    free:
+      name: "Free memory"
+      entity_category: diagnostic
+  - platform: template
+    name: "Big memory free"                    # the 8 MB of extra working memory (PSRAM); "Free memory" above is the small built-in one
+    icon: "mdi:memory"
+    unit_of_measurement: "B"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return (float) heap_caps_get_free_size(MALLOC_CAP_SPIRAM);'
+  - platform: template
+    name: "Big memory size"
+    icon: "mdi:memory"
+    unit_of_measurement: "B"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 600s
+    lambda: 'return (float) heap_caps_get_total_size(MALLOC_CAP_SPIRAM);'
+  - platform: template
+    id: engine_loudness
+    name: "Engine: loudness"                   # 0 to 100 while a take is being recorded (5 times a second), else 0
+    icon: "mdi:waveform"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    name: "Screens: act in the show"           # 0 = the normal eyes; 1 to 9 = a show's act (eyes_show.h)
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 500ms
+    lambda: 'return (float) eyeshow::st().act;'
+  - platform: template
+    name: "Setup: measured sound delay (ms)"   # -1 = not measured yet or not heard
+    icon: "mdi:timer-sync-outline"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: 'return (float) id(sync_last);'
+  - platform: sound_level
+    id: mic_level
+    microphone: garage_mic
+    passive: false
+    measurement_duration: 500ms
+    rms:
+      name: "Mic: level"
+    peak:
+      name: "Mic: peak"
+
+# ---- lights: four runs of WS2812B, 22 LEDs. Brightness is capped at 80 % to keep the current down ----------------
+light:
+  - platform: esp32_rmt_led_strip
+    id: light_bays
+    name: "Lights: small bays"
+    pin: GPIO6
+    num_leds: 6
+    chipset: ws2812
+    # This strip sends each frame from one prepared buffer (DMA; the S3 has one such channel). With the small shared
+    # 48-symbol memory a frame has to be topped up while it is being sent, and when WiFi delays that top-up one LED
+    # shows a wrong colour for a split second (seen on Rainbow and Breathe). 192 symbols hold the
+    # whole frame (6 LEDs x 24 bits + the pause); with DMA they do not come out of the memory the other strips share.
+    use_dma: true
+    rmt_symbols: 192
+    rgb_order: GRB
+    restore_mode: ALWAYS_OFF
+    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    effects: !include { file: include/fx_effects.yaml, vars: { strip: 0 } }      # the same list on all four strips
+  - platform: esp32_rmt_led_strip
+    id: light_star
+    name: "Lights: star garage"
+    pin: GPIO7
+    num_leds: 4
+    chipset: ws2812
+    rmt_symbols: 48           # four strips share the S3's 8 x 48 RMT memory blocks: 48 each, or only the first strip starts
+    rgb_order: GRB
+    restore_mode: ALWAYS_OFF
+    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    effects: !include { file: include/fx_effects.yaml, vars: { strip: 1 } }
+  - platform: esp32_rmt_led_strip
+    id: light_top_star
+    name: "Lights: top floor, star wing"
+    pin: GPIO15
+    num_leds: 6
+    chipset: ws2812
+    rmt_symbols: 48           # four strips share the S3's 8 x 48 RMT memory blocks: 48 each, or only the first strip starts
+    rgb_order: GRB
+    restore_mode: RESTORE_DEFAULT_OFF
+    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    effects: !include { file: include/fx_effects.yaml, vars: { strip: 2 } }
+  - platform: esp32_rmt_led_strip
+    id: light_top_back
+    name: "Lights: top floor, back wall"
+    pin: GPIO16
+    num_leds: 6
+    chipset: ws2812
+    rmt_symbols: 48           # four strips share the S3's 8 x 48 RMT memory blocks: 48 each, or only the first strip starts
+    rgb_order: GRB
+    restore_mode: RESTORE_DEFAULT_OFF
+    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    effects: !include { file: include/fx_effects.yaml, vars: { strip: 3 } }
+
+# ---- eyes on the two small screens. Each screen has its own two data wires (both screens keep address 0x3C;
+# moving the address resistor is too fiddly), so each eye can be drawn on its own.
+# Eye A (screen 1): SDA GPIO8, SCL GPIO9. Eye B (screen 2): SDA GPIO13, SCL GPIO14. Power for both from the port "screens".
+i2c:
+  - id: bus_eye_a
+    sda: GPIO8
+    scl: GPIO9
+    frequency: 400kHz
+  - id: bus_eye_b
+    sda: GPIO13
+    scl: GPIO14
+    frequency: 400kHz
+
+interval:
+  - interval: 250ms
+    then:
+      - lambda: "audiotap::poll();"
+  # Screens when idle: with one of the scenes chosen in "Eyes" (from "Little car" on) and no show running, that scene
+  # plays by itself: the car drives across and back, the bells take turns, snow falls and is cleared, and so on.
+  - interval: 250ms
+    then:
+      - lambda: |-
+          static const uint8_t ACT[6] = {eyeshow::CAR, eyeshow::MOON, eyeshow::BELLS, eyeshow::SNOW, eyeshow::COMB, eyeshow::MARBLE};
+          static uint32_t next = 0; static uint32_t n = 0;
+          const uint32_t now = millis();
+          const int mode = (int) id(eyes_mode).active_index().value_or(0);
+          const bool busy = shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL;
+          if (busy || mode < 12 || mode > 17) {
+            if (id(eyes_idle_act) != 0 && !busy) eyeshow::set_act(eyeshow::NONE, now);
+            if (!busy) id(eyes_idle_act) = 0;
+            return;
+          }
+          const uint8_t act = ACT[mode - 12];
+          if (id(eyes_idle_act) != act || eyeshow::st().act != act) {
+            eyeshow::set_act(act, now); id(eyes_idle_act) = act; next = now + 400; n = 0;
+            if (act == eyeshow::MOON) { eyeshow::hit(5, now); eyeshow::hit(4, now); }      // the car parked under a rocking star
+          }
+          if ((int32_t) (now - next) < 0) return;
+          switch (act) {
+            case eyeshow::CAR: eyeshow::hit((uint8_t) (2 * 20 + (n & 1)), now); next = now + 7000; break;       // across in 4 s, a rest, back
+            case eyeshow::BELLS: eyeshow::hit((uint8_t) (n % 3 == 2 ? 2 : n % 3), now); next = now + 1800; break;
+            case eyeshow::SNOW: if (n % 9 == 8) eyeshow::hit(6, now); else eyeshow::hit(7, now); next = now + 1400; break;
+            case eyeshow::COMB: eyeshow::hit((uint8_t) ((n * 3) % 5), now); next = now + 1100; break;
+            case eyeshow::MARBLE: eyeshow::hit((uint8_t) (2 * 14 + (n & 1)), now); next = now + 3200; break;
+            default: next = now + 5000; break;                                              // the moon needs nothing more
+          }
+          n++;
+  # The games (games.h): told what the garage is doing, they answer with wishes; here each wish is carried out through
+  # the same switches, scripts and motor rules as a show's. While a game has the lights, the four strips play the
+  # scene the game paints (fx::S_GAME) and are put back into it within a tenth of a second if something else switched
+  # them (the door script lights the bays when the doors open). Afterwards each strip goes back to what it was
+  # showing before, or stays off after "Last car home".
+  - interval: 20ms
+    id: games_interval
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          const int64_t us = esp_timer_get_time();
+          games::In &in = games::in_now();
+          in.doors_open = id(doors_are_open); in.gate_open = id(gate_is_open);
+          in.doors_moving = id(doors_move).is_running(); in.gate_moving = id(gate_move).is_running();
+          static int8_t play_v = -1; static uint32_t play_t = 0;      // an engine playback being got ready (below)
+          in.audio_pos_ms = play_v < 0 && games::st().out.engine_play < 0 && audioclock::flowing(us) ? audioclock::pos_ms(us) : -1;      // not the sound before it
+          const sky::Info &w = sky::info();
+          in.weather_have = w.have; in.weather_kind = w.kind; in.weather_day = w.day;
+          in.games_sound = id(games_sound).state; in.weather_speak = id(weather_speak).state; in.sleep_tight = id(sleep_tight).state;
+          const auto tm = id(garage_clock).now();
+          stage::set_time(tm.hour, tm.minute, tm.second, tm.is_valid());
+          stage::set_weather(w.have, w.kind, w.day, (int) lroundf(w.temp));
+          const bool show_on = shows::running() || id(music_show).is_running() || fx::live().scene == fx::S_INSTALL;
+          // The song pack (sound_pack.h): a new pack may only start when this loop, which starts every sound, says so:
+          // nothing playing, no motor moving or waiting. With the grant the songs are already closed; the player is
+          // stopped here, before the first byte of the songs area is erased.
+          {
+            const bool pack_playing = (show_on && !pack::uploading()) || games::active() || id(sync_measure).is_running() ||
+                                      id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+            const bool pack_moving = id(doors_move).is_running() || id(gate_move).is_running() || id(doors_test).is_running() ||
+                                     shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || games::st().pend_doors >= 0 || games::st().pend_gate >= 0;
+            const uint8_t pk = pack::poll(now, pack_playing, pack_moving);
+            if (pk == pack::GRANTED) { auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform(); }
+            if (pk == pack::ENDED) id(pack_ended_flag) = true;
+          }
+          if (games::active() && show_on) games::stop(now);          // a show or an update takes the garage
+          games::tick(now, in);
+          // "Clock" (18) and "Weather" (19) of the select "Eyes" are drawn by stage.h whenever no game and no show has
+          // the screens. Settled here, in the same pass in which a game ends: its last picture stays until then, so
+          // no frame of the normal eyes slips in between.
+          {
+            games::St &gs = games::st();
+            static uint8_t idle_stage = 0;
+            const int mode = (int) id(eyes_mode).active_index().value_or(0);
+            if (gs.stage_owned) {
+              idle_stage = 0; gs.release_stage = false;
+            } else {
+              const uint8_t want = show_on ? 0 : (mode == 18 ? (uint8_t) stage::CLOCK : (mode == 19 ? (uint8_t) stage::WEATHER : 0));
+              if (want && (idle_stage != want || !stage::active() || gs.release_stage)) {
+                stage::set_act(want, now);
+                if (want == stage::WEATHER) stage::weather_shutter(true, now);
+              }
+              if (!want && stage::active()) stage::set_act(stage::NONE, now);
+              idle_stage = want; gs.release_stage = false;
+            }
+          }
+          // The game's own door and gate requests: each stays with the game until that motor is free under the same
+          // rules as for a show (3.5 s / 2.5 s since its last start, 0.4 s after the other one), then the normal
+          // switch is pressed, here and now. A game that has ended has no request left (games.h clears them).
+          {
+            games::St &gs = games::st();
+            shows::Motors &mo = shows::motors();
+            // the newest state of both motors first (the show player notes it only every 20 ms: review G3-4)
+            shows::motors_seen(now, id(doors_move).is_running(), id(gate_move).is_running(), id(doors_are_open), id(gate_is_open));
+            // someone started that motor after the game asked (the page, a pad): theirs is the newer wish, the game's is dropped
+            if (gs.pend_doors >= 0 && mo.seen && (int32_t) (mo.last_doors - gs.pend_ms) > 0) gs.pend_doors = -1;
+            if (gs.pend_gate >= 0 && mo.seen && (int32_t) (mo.last_gate - gs.pend_ms) > 0) gs.pend_gate = -1;
+            if (gs.pend_doors >= 0 && shows::doors_free(now) && !id(doors_move).is_running()) {
+              const bool open = gs.pend_doors == 1;
+              gs.pend_doors = -1;
+              if (id(doors_are_open) != open) {
+                if (open) id(sw_doors).turn_on(); else id(sw_doors).turn_off();
+                shows::motors_seen(now, true, id(gate_move).is_running(), id(doors_are_open), id(gate_is_open));
+              }
+            }
+            if (gs.pend_gate >= 0 && gs.pend_doors < 0 && shows::gate_free(now) && !id(gate_move).is_running()) {      // doors first
+              const bool open = gs.pend_gate == 1;
+              gs.pend_gate = -1;
+              if (id(gate_is_open) != open) {
+                shows::gate_drop();
+                if (open) id(sw_gate).turn_on(); else id(sw_gate).turn_off();
+                shows::motors_seen(now, id(doors_move).is_running(), true, id(doors_are_open), id(gate_is_open));
+              }
+            }
+          }
+          games::Out &o = games::st().out;
+          if (o.stop_sound) { auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform(); }
+          if (o.say >= 0) id(say_clip).execute((int) o.say);
+          if (o.tok) { audioclock::reset(); id(sounds).play_file(id(snd_tok), true, false); }
+          if (o.sfx >= 0) id(play_sfx).execute((int) o.sfx);
+          // The engine: the take is rendered for this vehicle a piece per pass (never holding the loop), a sound
+          // that is still playing is stopped first, and the new one starts when the speaker has gone quiet: so the
+          // position the game follows is the new playback's own (review G2-9, G2-10).
+          if (o.engine_play >= 0) {
+            play_v = engine::render_start(o.engine_play) ? o.engine_play : -1;
+            play_t = now;
+            if (play_v >= 0 && audioclock::flowing(us)) { auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform(); }
+          }
+          if (play_v >= 0) {
+            if (games::st().game != games::ENGINE || now - play_t > 3000) play_v = -1;        // stopped meanwhile, or stuck
+            else {
+              const audio::AudioFile *f = engine::render_step(24000);
+              if (f != nullptr && (!audioclock::flowing(us) || now - play_t > 700)) {
+                audioclock::reset();
+                id(sounds).play_file(f, true, false);
+                play_v = -1;
+              }
+            }
+          }
+          o = games::Out();
+          // the lights
+          struct Kept { bool on; float br, r, g, b; std::string effect; };
+          static Kept kept[4]; static bool have = false; static int kept_scene = 1; static bool kept_doors = false, kept_gate = false; static uint32_t last = 0;
+          static uint8_t kept_mask = 0x0F;                           // the strips this game took (Animals: only the two roof strips)
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          // review A1: a game that follows another directly and takes other strips (Weather -> Animals) gives all back
+          // first and takes its own on the next pass
+          if (games::lights() && !(have && kept_mask != games::st().lights_mask)) {
+            if (!have) {                                             // remember what every strip was showing
+              for (int i = 0; i < 4; i++) {
+                const auto &v = strips[i]->remote_values;
+                kept[i] = Kept{v.is_on(), v.get_brightness(), v.get_red(), v.get_green(), v.get_blue(), std::string(strips[i]->get_effect_name().c_str())};
+              }
+              kept_scene = fx::live().scene; kept_doors = id(doors_are_open); kept_gate = id(gate_is_open);
+              kept_mask = games::st().lights_mask;
+              fx::live().scene = fx::S_GAME; fx::live().blank = false;
+              have = true; last = now - 100;
+            }
+            if (now - last >= 100) {
+              last = now;
+              fx::live().scene = fx::S_GAME;
+              for (int i = 0; i < 4; i++) {
+                light::LightState *l = strips[i];
+                if (!(kept_mask & (1 << i))) continue;               // not this game's strip
+                if (l->remote_values.is_on() && strcmp(l->get_effect_name().c_str(), "Play together") == 0 &&
+                    fabsf(l->remote_values.get_brightness() - games::BRIGHT) < 0.02f) continue;
+                auto on = l->turn_on();
+                on.set_brightness(games::BRIGHT);
+                on.set_transition_length(0);
+                on.set_effect("Play together");
+                on.set_save(false);                                  // a game's lights are not what the strip should remember
+                on.perform();
+              }
+            }
+          } else if (have) {                                         // the game is over: give the strips back
+            have = false;
+            fx::live().scene = kept_scene >= fx::S_INSTALL ? (int) fx::S_ROUND : kept_scene;
+            for (int i = 0; i < 4; i++) {
+              if (!(kept_mask & (1 << i))) continue;                 // was never taken
+              bool on = kept[i].on && !games::st().lights_off_after;
+              std::string effect = kept[i].effect;
+              float br = kept[i].br;
+              if (!games::st().lights_off_after) {
+                // doors or gate changed during the game: their strip is as the door or gate script would have left it
+                if (i == 0 && id(doors_are_open) != kept_doors) { on = id(doors_are_open); effect = std::string(id(doors_fx).current_option()); br = id(bays_brightness).state / 100.0f; }
+                if (i == 1 && id(gate_is_open) != kept_gate) { on = id(gate_is_open); effect = "None"; br = 1.0f; kept[i].r = 0.6f; kept[i].g = 0.25f; kept[i].b = 1.0f; }
+              }
+              if (!on) { auto c = strips[i]->turn_off(); c.set_transition_length(300); c.perform(); continue; }
+              auto c = strips[i]->turn_on();
+              c.set_brightness(br);
+              c.set_rgb(kept[i].r, kept[i].g, kept[i].b);
+              c.set_effect(effect.empty() ? "None" : effect);
+              c.set_transition_length(0);
+              c.perform();
+            }
+          }
+          // loudness for the control page while a take is recorded
+          static uint32_t loud_t = 0; static bool loud_on = false;
+          const bool taking = games::st().game == games::ENGINE && games::st().phase <= games::EP_LISTEN;
+          if (taking && now - loud_t >= 200) { loud_t = now; loud_on = true; id(engine_loudness).publish_state(roundf(engine::rec().level * 100.0f)); }
+          if (!taking && loud_on) { loud_on = false; id(engine_loudness).publish_state(0); }
+  # "games readings": the weather is asked for here (weather.h does it on its own task), and the words for the control
+  # page are published when they change
+  - interval: 500ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          const bool quiet = !shows::running() && !id(music_show).is_running() && fx::live().scene != fx::S_INSTALL;
+          const float lat = id(weather_lat).state, lon = id(weather_lon).state;
+          const bool had = sky::info().have; const uint32_t had_at = sky::info().at_ms;
+          sky::tick(now, std::isnan(lat) ? 0.0f : lat, std::isnan(lon) ? 0.0f : lon, wifi::global_wifi_component->is_connected(), quiet);
+          static char at[8] = "never";
+          const auto tm = id(garage_clock).now();
+          if (sky::info().have && (!had || sky::info().at_ms != had_at) && tm.is_valid()) snprintf(at, sizeof(at), "%02d:%02d", tm.hour, tm.minute);
+          char clock[16] = "not set yet";
+          if (tm.is_valid()) snprintf(clock, sizeof(clock), "%02d:%02d", tm.hour, tm.minute);
+          auto put = [](text_sensor::TextSensor *s, const char *v) { if (!s->has_state() || s->state != v) s->publish_state(v); };
+          put(id(ts_game), games::name());
+          put(id(ts_engine), games::engine_text());
+          put(id(ts_lastcar), games::lastcar_text());
+          put(id(ts_delivery), games::delivery_text());
+          put(id(ts_animal), games::animal_text());
+          put(id(ts_weather), sky::text(std::isnan(lat) ? 0.0f : lat, std::isnan(lon) ? 0.0f : lon));
+          put(id(ts_weather_at), at);
+          put(id(ts_time), clock);
+          // the song pack: is something playing (then no new pack may start), has one just come in, what to tell the page
+          const bool playing = !quiet || games::active() || id(sync_measure).is_running() ||
+                               id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+          static bool pack_bar = false;
+          const bool pack_ended = id(pack_ended_flag);
+          id(pack_ended_flag) = false;
+          (void) playing;
+          put(id(ts_songs), pack::text());
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          if (pack::uploading()) {                             // every strip is a blue bar that fills, as for an update
+            pack_bar = true;
+            fx::live().install = pack::progress(); fx::live().scene = fx::S_INSTALL; fx::live().blank = false;
+            for (auto *l : strips) {
+              if (l->remote_values.is_on() && strcmp(l->get_effect_name().c_str(), "Play together") == 0) continue;
+              auto c = l->turn_on(); c.set_brightness(0.6f); c.set_transition_length(0); c.set_effect("Play together"); c.set_save(false); c.perform();
+            }
+          } else if (pack_bar || pack_ended) {                 // over: strips off, the scene chooser back to its first scene
+            pack_bar = false;
+            if (fx::live().scene == fx::S_INSTALL) {
+              fx::live().scene = fx::S_ROUND;
+              for (auto *l : strips) { auto c = l->turn_off(); c.set_transition_length(0); c.perform(); }
+            }
+          }
+  # The two screens, one every 40 ms (each still 12 times a second). Sending a full picture takes about 26 ms on its
+  # wires; both in one go held the main loop for over 50 ms, which the show player's lights and gate would feel.
+  - interval: 40ms
+    then:
+      - lambda: |-
+          static bool second = false;
+          second = !second;
+          if (second) { if (!id(eye_b).is_failed()) id(eye_b).update(); }
+          else { if (!id(eye_a).is_failed()) id(eye_a).update(); }
+  # the show player. Light cues go straight to lights_fx.h; here the cues that move something press the normal
+  # switches. The door and gate scripts switch their own strip when they move (bay colours on opening, off when shut):
+  # during a show the strips are put back into the show's scene within a tenth of a second.
+  - interval: 20ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          shows::Motors &mo = shows::motors();
+          if (shows::running() && id(show_on_audio_clock)) {     // keep the show on the music's own clock while it plays
+            const int64_t us = esp_timer_get_time();
+            if (audioclock::flowing(us)) shows::resync(now - (uint32_t) audioclock::pos_ms(us));
+          }
+          shows::Cue c;
+          while (shows::poll(now, c)) {
+            switch (c.kind) {
+              case shows::K_DOORS: if (!id(show_light_only)) mo.want_doors = c.a ? 1 : 0; break;      // a light show moves nothing
+              case shows::K_GATE: if (!id(show_light_only)) mo.want_gate = c.a ? 1 : 0; break;
+              case shows::K_EYES: { auto e = id(eyes_mode).make_call(); e.set_index(c.a); e.perform(); break; }
+              case shows::K_END: if (!id(show_light_only)) shows::close_all(); id(show_cleanup).execute(); break;   // shut, whatever was touched meanwhile
+              case shows::K_GATE_POS: if (!id(show_light_only)) shows::gate().pending = c.a; break;
+              case shows::K_EYE_ACT: eyeshow::set_act(c.a, now); break;          // the screens' part in a scored show
+              case shows::K_EYE_HIT: eyeshow::hit(c.a, now); break;
+              case shows::K_EYE_LOOK: eyeshow::look((int8_t) ((c.a >> 4) - 8), (int8_t) ((c.a & 15) - 8)); break;
+              // a story's pictures (2026-12-06): a thing of the animals game on the screens, without its sound or its name
+              case shows::K_THING: if (c.a < zoo::N) { zoo::pads(false, false); zoo::show(c.a, now); id(show_has_zoo) = true; } break;
+              case shows::K_STORY: if (c.a == 2) id(show_tell) = true; break;      // "One Wheel Short" takes the screens
+              case shows::K_THING_OFF: if (id(show_has_zoo)) { if (c.a == 0) zoo::leave(now); else { zoo::off(); id(show_has_zoo) = false; } } break;
+              default: break;
+            }
+          }
+          // The star gate's dance: the show sends it to positions between shut and open (show_engine.h). The motor
+          // is written here, inside its own two end settings (read once when the dance takes the gate, so a setting
+          // changed meanwhile cannot make it jump). The gate script is not used; if it starts (someone pressed the
+          // gate switch) the dance lets go at once. A new position waits until 0.4 s after a door start.
+          shows::motors_seen(now, id(doors_move).is_running(), id(gate_move).is_running(), id(doors_are_open), id(gate_is_open));
+          {
+            shows::GateDance &gd = shows::gate();
+            if (id(gate_move).is_running()) shows::gate_drop();
+            if (gd.pending >= 0 && shows::running() && !id(gate_move).is_running() && (!mo.seen || now - mo.last_doors >= 400)) {
+              if (!gd.engaged) {                                 // take over from wherever the gate stands
+                gd.shut = id(gate_shut_pos).state / 100.0f; gd.open = id(gate_open_pos).state / 100.0f;
+                gd.pos = fabsf(gd.open - gd.shut) > 0.01f ? (id(gate_level) - gd.shut) / (gd.open - gd.shut) : 0.0f;
+                if (!(gd.pos >= 0.0f)) gd.pos = 0.0f;            // also catches a value that is not a number
+                if (gd.pos > 1.0f) gd.pos = 1.0f;
+              }
+              shows::gate_go(now, (uint8_t) gd.pending);
+              gd.pending = -1;
+              mo.last_any = now; mo.seen = true;                 // a door command keeps 0.4 s away from this start
+            }
+            if (gd.engaged) {
+              const float p = shows::gate_now(now);
+              const bool shut_now = shows::gate_is_shut(now);
+              if (!gd.resting) {
+                id(gate_level) = gd.shut + (gd.open - gd.shut) * p;
+                id(servo_gate).write(id(gate_level));
+                id(gate_is_open) = !shut_now && p > 0.04f;
+                if (shut_now && now - gd.t0 >= gd.dur + 300) {   // shut and settled: let the motor rest until the next move
+                  id(servo_gate).detach();
+                  gd.resting = true;
+                }
+              }
+              if (!shows::running() && mo.want_gate < 0) {       // the show is over (ended, stopped or replaced)
+                if (!shut_now) {                                 // not exactly shut: the gate script closes it and lets go
+                  id(gate_is_open) = true;
+                  mo.want_gate = 0; mo.closing = true;
+                } else if (!gd.resting) {
+                  id(servo_gate).detach();
+                }
+                if (shut_now) shows::gate_drop();
+              }
+            }
+          }
+          // Doors and gate: press the normal switch, but only when that motor's own script has finished its last
+          // move, at least 3.5 s (doors) or 2.5 s (gate) after that motor last started moving, at least 0.4 s after
+          // either motor started (whoever asked: show, touch pad, voice, page), and only if it is not there already.
+          // This also runs after a show has ended or was stopped, until both have been dealt with.
+          if (mo.want_doors >= 0 && shows::doors_free(now)) {
+            const bool open = mo.want_doors == 1;
+            mo.want_doors = -1;
+            if (id(doors_are_open) != open) {
+              if (open) id(sw_doors).turn_on(); else id(sw_doors).turn_off();
+              shows::motors_seen(now, true, id(gate_move).is_running(), id(doors_are_open), id(gate_is_open));
+            }
+          }
+          if (mo.want_gate >= 0 && shows::gate_free(now)) {
+            const bool open = mo.want_gate == 1;
+            mo.want_gate = -1;
+            const bool danced = shows::gate().engaged && !shows::gate().resting;
+            shows::gate_drop();                                  // the gate script takes it from where it stands
+            if (id(gate_is_open) != open) {
+              if (open) id(sw_gate).turn_on(); else id(sw_gate).turn_off();
+              shows::motors_seen(now, id(doors_move).is_running(), true, id(doors_are_open), id(gate_is_open));
+            } else if (danced && !open) {
+              id(servo_gate).detach();                           // already shut by the dance: let the motor rest
+            }
+          }
+          if (!shows::running()) {                               // no show: back to the normal eyes, or the idle scene
+            if (eyeshow::active() && id(eyes_idle_act) == 0) eyeshow::set_act(eyeshow::NONE, now);
+            return;
+          }
+          id(eyes_idle_act) = 0;                                 // a show has the screens
+          eyeshow::set_level(fx::live().level);
+          static uint32_t last = 0;
+          if (now - last < 100) return;
+          last = now;
+          const float br = shows::SHOWS[id(show_track)].brightness / 100.0f;
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          for (auto *l : strips) {
+            if (l->remote_values.is_on() && strcmp(l->get_effect_name().c_str(), "Play together") == 0 &&
+                fabsf(l->remote_values.get_brightness() - br) < 0.02f) continue;     // in the scene, at the show's brightness
+            auto on = l->turn_on();
+            on.set_brightness(br);
+            on.set_transition_length(0);
+            on.set_effect("Play together");
+            on.perform();
+          }
+  # "Lights: play together" follows the strips: back to "Off" once none of them plays the scene any more (all changed
+  # by hand), and to the scene's name when "Play together" was picked on a strip directly
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (!id(lights_scene).has_state()) id(lights_scene).publish_state("Off");      // after power-up
+          if (shows::running() || fx::live().scene >= fx::S_INSTALL) return;             // a show or an update has the lights
+          light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
+          bool playing = false;
+          for (auto *l : strips)
+            if (l->remote_values.is_on() && strcmp(l->get_effect_name().c_str(), "Play together") == 0) playing = true;
+          const int k = (int) id(lights_scene).active_index().value_or(0);
+          if (k && !playing) id(lights_scene).publish_state("Off");
+          if (!k && playing) {                                // "Play together" was picked on a strip directly
+            int &sc = fx::live().scene;
+            if (sc < fx::S_ROUND || sc > fx::S_SHUFFLE) sc = fx::S_ROUND;
+            fx::live().blank = false;
+            id(lights_scene).publish_state(id(lights_scene).option_at(sc));
+          }
+  - interval: 4s
+    then:
+      - lambda: "id(blink_until) = millis() + 160;"
+
+display:
+  - platform: ssd1306_i2c
+    id: eye_a
+    i2c_id: bus_eye_a
+    model: "SSD1306 128x64"
+    address: 0x3C
+    update_interval: never        # refreshed by hand, in turn with the other screen (interval below)
+    lambda: |-
+      // one eye per screen; eyes.h draws it. Auto: half shut when all is closed, wide and looking toward whatever
+      // opens, happy for a moment when something opens. The select "Eyes" picks a fixed expression or the demo.
+      if (fx::live().scene == fx::S_INSTALL) {                    // an update is coming in: a bar that fills up
+        it.rectangle(6, 22, 116, 20);
+        it.filled_rectangle(9, 25, (int) (110 * fx::live().install), 14);
+        return;
+      }
+      const bool blink = millis() < id(blink_until);
+      const bool awake = id(doors_are_open) || id(gate_is_open);
+      int dx = 0;
+      if (id(doors_are_open) && !id(gate_is_open)) dx = 22;       // doors are to the garage's right of the billboard
+      if (id(gate_is_open) && !id(doors_are_open)) dx = -22;      // the star gate is to its left
+      const int react = millis() < id(eye_react_until) ? id(eye_react_mode) : 0;
+      auto ai = id(eyes_mode).active_index();
+      if (id(show_tell) && shows::running()) { tell::draw(it, id(eye_a_left).state, millis() - shows::state().t0); return; }   // William Tell's story
+      if (zoo::active()) { zoo::draw(it, id(eye_a_left).state, millis()); return; }              // the Animals game
+      if (stage::active()) { stage::draw(it, id(eye_a_left).state, millis()); return; }          // a game, the clock or the weather
+      if (eyeshow::active()) { eyeshow::draw(it, id(eye_a_left).state, millis()); return; }      // a show has the screens
+      eyes::draw(it, id(eye_a_left).state, ai.has_value() ? (int) ai.value() : 0, millis(), blink, awake, dx, react);
+  - platform: ssd1306_i2c
+    id: eye_b
+    i2c_id: bus_eye_b
+    model: "SSD1306 128x64"
+    address: 0x3C
+    update_interval: never        # refreshed by hand, in turn with the other screen (interval below)
+    lambda: |-
+      // one eye per screen; eyes.h draws it. Auto: half shut when all is closed, wide and looking toward whatever
+      // opens, happy for a moment when something opens. The select "Eyes" picks a fixed expression or the demo.
+      if (fx::live().scene == fx::S_INSTALL) {                    // an update is coming in: a bar that fills up
+        it.rectangle(6, 22, 116, 20);
+        it.filled_rectangle(9, 25, (int) (110 * fx::live().install), 14);
+        return;
+      }
+      const bool blink = millis() < id(blink_until);
+      const bool awake = id(doors_are_open) || id(gate_is_open);
+      int dx = 0;
+      if (id(doors_are_open) && !id(gate_is_open)) dx = 22;       // doors are to the garage's right of the billboard
+      if (id(gate_is_open) && !id(doors_are_open)) dx = -22;      // the star gate is to its left
+      const int react = millis() < id(eye_react_until) ? id(eye_react_mode) : 0;
+      auto ai = id(eyes_mode).active_index();
+      if (id(show_tell) && shows::running()) { tell::draw(it, !id(eye_a_left).state, millis() - shows::state().t0); return; }  // William Tell's story
+      if (zoo::active()) { zoo::draw(it, !id(eye_a_left).state, millis()); return; }             // the Animals game
+      if (stage::active()) { stage::draw(it, !id(eye_a_left).state, millis()); return; }         // a game, the clock or the weather
+      if (eyeshow::active()) { eyeshow::draw(it, !id(eye_a_left).state, millis()); return; }     // a show has the screens
+      eyes::draw(it, !id(eye_a_left).state, ai.has_value() ? (int) ai.value() : 0, millis(), blink, awake, dx, react);

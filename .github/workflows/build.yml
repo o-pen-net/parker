@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # the tests on the computer: games, lights, shows, weather, volume, the song pack and its upload
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install g++, OpenSSL and Pillow
+        run: sudo apt-get update -q && sudo apt-get install -y -q g++ libssl-dev python3-pil
+      - name: Tests
+        run: tools/test.sh
+
+  firmware:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VER="${GITHUB_REF_NAME#v}"; else VER="dev-${GITHUB_SHA::7}"; fi
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          ./build.sh "$VER"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/*.bin
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/parker-$VER.bin" "dist/parker-$VER-update.bin" \
+            --title "Parker $GITHUB_REF_NAME" --notes \
+          "For a new board, write parker-$VER.bin at address 0x0 over USB (the program and the songs in one file); after about 90 seconds the board opens its own WiFi network \"Parker\", where you choose your home WiFi. parker-$VER-update.bin is the program alone, for updates over WiFi to a board that already runs Parker."

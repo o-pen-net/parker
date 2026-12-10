@@ -1,0 +1,19 @@
+# ESPHome's build folder, your own WiFi details, and what build.sh and the tools write
+/.esphome/
+/secrets.yaml
+/dist/
+/voice_models/
+# made by the tools in sounds-src/ (the recordings are not part of this repository)
+/sounds-src/music/wav/
+/sounds-src/music/orig/
+/sounds-src/music/orig_carols/
+/sounds-src/music/synth/*.wav
+/sounds-src/voice/candidates/
+/sounds-src/voice/listen/
+/sounds-src/voice/models/
+# the PC previews in tools/
+/tools/host
+/tools/games_lights_bin
+/tools/games_lights/
+/tools/*.png
+__pycache__/

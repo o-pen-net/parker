@@ -1,0 +1,104 @@
+{
+ "reference": {
+  "lufs": -35.2,
+  "peak": -18.9
+ },
+ "william_tell": {
+  "lufs": -35.8,
+  "peak": -19.3,
+  "seconds": 44.04,
+  "bytes": 440425,
+  "gain_db": -1.2
+ },
+ "mountain_king": {
+  "lufs": -35.6,
+  "peak": -19.4,
+  "seconds": 52.64,
+  "bytes": 526368,
+  "gain_db": -10.6
+ },
+ "can_can": {
+  "lufs": -35.6,
+  "peak": -20.9,
+  "seconds": 46.34,
+  "bytes": 463413,
+  "gain_db": -9.0
+ },
+ "bumblebee": {
+  "lufs": -35.6,
+  "peak": -20.3,
+  "seconds": 36.05,
+  "bytes": 360490,
+  "gain_db": -10.1
+ },
+ "radetzky": {
+  "lufs": -36.9,
+  "peak": -19.4,
+  "seconds": 41.64,
+  "bytes": 416392,
+  "gain_db": -9.0
+ },
+ "lullaby": {
+  "lufs": -40.2,
+  "peak": -23.3,
+  "seconds": 42.03,
+  "bytes": 420310,
+  "gain_db": -8.0
+ },
+ "wheels": {
+  "lufs": -38.7,
+  "peak": -19.2,
+  "seconds": 33.91,
+  "bytes": 339070,
+  "gain_db": -10.2
+ },
+ "twinkle": {
+  "lufs": -35.7,
+  "peak": -19.8,
+  "seconds": 34.85,
+  "bytes": 348474,
+  "gain_db": -6.4
+ },
+ "macdonald": {
+  "lufs": -35.6,
+  "peak": -19.6,
+  "seconds": 36.05,
+  "bytes": 360490,
+  "gain_db": -8.6
+ },
+ "jingle": {
+  "lufs": -35.6,
+  "peak": -20.5,
+  "seconds": 40.05,
+  "bytes": 400457,
+  "gain_db": -8.8
+ },
+ "wish": {
+  "lufs": -35.7,
+  "peak": -21.0,
+  "seconds": 40.05,
+  "bytes": 400457,
+  "gain_db": -3.8
+ },
+ "deck": {
+  "lufs": -38.3,
+  "peak": -19.3,
+  "seconds": 32.03,
+  "bytes": 320261,
+  "gain_db": -5.7
+ },
+ "silent": {
+  "lufs": -39.7,
+  "peak": -19.4,
+  "seconds": 45.04,
+  "bytes": 450351,
+  "gain_db": -12.8
+ },
+ "tannenbaum": {
+  "lufs": -35.7,
+  "peak": -19.5,
+  "seconds": 46.63,
+  "bytes": 466286,
+  "gain_db": -2.6
+ }
+}

@@ -1,0 +1,79 @@
+# The effect list of every LED strip (parker.yaml includes this once per strip, with the strip's number).
+# Drawn effects live in lights_fx.h; Twinkle, Fireworks, Scanner, Colour wipe, Candle and the Rainbows are ESPHome's own.
+# The names are also used by the select "Setup: bay lights effect when the doors open" and by the control page.
+- addressable_lambda:
+    name: "Door colours"
+    update_interval: 200ms
+    lambda: "fx::run(it, ${strip}, fx::E_DOOR_COLOURS, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_rainbow: { name: "Rainbow", speed: 8, width: 12 }
+- addressable_rainbow: { name: "Rainbow, slow", speed: 3, width: 12 }
+- addressable_lambda:
+    name: "Running light"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_RUNNING, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Breathe"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_BREATHE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Party"
+    update_interval: 40ms
+    lambda: "fx::run(it, ${strip}, fx::E_PARTY, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Traffic light"
+    update_interval: 50ms
+    lambda: "fx::run(it, ${strip}, fx::E_TRAFFIC, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_twinkle: { name: "Twinkle", twinkle_probability: 12%, progress_interval: 20ms }
+- addressable_fireworks: { name: "Fireworks", update_interval: 32ms, spark_probability: 25%, use_random_color: true, fade_out_rate: 100 }
+- addressable_scan: { name: "Scanner", move_interval: 120ms, scan_width: 2 }
+- addressable_color_wipe: { name: "Colour wipe", add_led_interval: 150ms }
+- addressable_flicker: { name: "Candle", update_interval: 40ms, intensity: 12% }
+- addressable_lambda:
+    name: "Comet"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_COMET, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Police"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_POLICE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Ocean"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_OCEAN, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Fire"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_FIRE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Sparkle"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_SPARKLE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Heartbeat"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_HEARTBEAT, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Colour fade"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_COLOUR_FADE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Theatre"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_THEATRE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Bounce"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_BOUNCE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Aurora"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_AURORA, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+- addressable_lambda:
+    name: "Race start"
+    update_interval: 30ms
+    lambda: "fx::run(it, ${strip}, fx::E_RACE, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
+# the scene chosen in "Lights: play together", or the scene a music show asks for
+- addressable_lambda:
+    name: "Play together"
+    update_interval: 33ms       # 30 frames a second: three of the four strips refill their send buffer on the fly
+    lambda: "fx::run(it, ${strip}, fx::E_TOGETHER, current_color, initial_run, millis(), id(fx_speed).state / 100.0f);"
