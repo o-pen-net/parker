@@ -43,8 +43,7 @@ Download `parker-<version>.bin` from the [latest release](../../releases/latest)
 socket into your computer and click **Connect**. Set the address to **0x0**, choose the file and click **Program**.
 If it won't connect, hold BOOT, tap RESET, let go of BOOT and try again.
 
-That one file holds the program and the songs. Its clock runs on UTC: for your own time zone, build it yourself,
-it is one line in `parker.yaml`. See [tools/](tools/README.md).
+That one file holds the program and the songs. To build it yourself, see [tools/](tools/README.md).
 
 ## First start
 
@@ -54,7 +53,8 @@ it is one line in `parker.yaml`. See [tools/](tools/README.md).
 3. Parker restarts and joins your Wi-Fi.
 
 Its page is then at **http://parker.local/**: doors, lights, music shows, games, the eyes, and a page for small hands
-at `http://parker.local/#kids`. The [user guide](docs/user_guide.pdf) goes through all of it.
+at `http://parker.local/#kids`. Type your town on the Workshop tab and Parker knows your weather and your time zone.
+The [user guide](docs/user_guide.pdf) goes through all of it.
 
 ## More
 

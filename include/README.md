@@ -15,7 +15,8 @@ listed under `includes:` in `parker.yaml`. The parts marked *PC* have no chip co
 | `sync_probe.h` | measures the speaker's delay with the microphone |
 | `games.h` | the games: deliveries, counting, last car home, borrow my engine, the clock and the weather, and what each asks of doors, gate, lights and sound (*PC*) |
 | `engine_rec.h` | "Borrow my engine": records a few seconds from the microphone and plays them back as a car, a lorry or a scooter (*PC*) |
-| `weather.h` | today's weather from open-meteo.com for the clock and weather screens (*PC*, with stand-ins for the network) |
+| `weather.h` | today's weather from open-meteo.com for the clock and weather screens, and the place's offset from UTC (*PC*, with stand-ins for the network) |
+| `clock_zone.h` | the clock's time zone, set on the control page: the weather place's offset or a fixed one, and what the page says about it (*PC*) |
 | `sound_pack.h` | the songs' own area of the flash: finds the songs, takes a new pack over Wi-Fi (*PC*) |
 | `sound_volume.h` | the volume setting as the player's own volume (*PC*) |
 | `boot_info.h` | why the board last restarted (the start-up light's colour) |

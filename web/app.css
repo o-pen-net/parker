@@ -7,7 +7,7 @@ h1,h2,h3,b,strong,summary,button{font-weight:750}
 h1{font-size:clamp(1.65rem,6.6vw,2.7rem);font-style:italic;letter-spacing:-.055em;line-height:1.04}
 h2{font-size:1.28rem;letter-spacing:-.035em}
 h3{font-size:1rem}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 button,summary,input{min-height:44px}
 button{min-width:44px;border:1px solid var(--edge);background:#fff;border-radius:7px;line-height:1.16;padding:8px 12px;cursor:pointer;font-weight:700}
 button:active:enabled{transform:translateY(1px)}
@@ -143,7 +143,8 @@ h4 small{text-transform:none;letter-spacing:0;font-size:.8rem}
 .padIcon{grid-row:span 2;color:var(--violet);font:1.5rem/1 system-ui}.pads b{font-size:.875rem}
 #assign{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:8px}
 .testInputs label,.draftLabel{font-weight:650;font-size:.9rem}
-input[type=number]{display:block;width:100%;min-width:0;background:#fff;border:1px solid #8394af;border-radius:5px;padding:5px 10px;margin:4px 0}
+input[type=number],select{display:block;width:100%;min-width:0;background:#fff;border:1px solid #8394af;border-radius:5px;padding:5px 10px;margin:4px 0}
+select{min-height:44px}
 .motorTitle{margin:6px 0 -6px}
 .setting{width:100%;border-width:0 0 1px;border-radius:0;padding:10px 4px;justify-content:space-between}
 .setting strong{white-space:nowrap;color:var(--deep)}

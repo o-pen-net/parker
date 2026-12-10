@@ -26,7 +26,7 @@ gave the board.
 | Play | doors, star gate, all lights, music shows, the games and Good night |
 | Lights | each of the four strips: colour, brightness, effect; scenes over all 22 LEDs as one line |
 | Sound | the songs, the volume, what the eyes show, the microphone switch |
-| Workshop | door and gate travel and speed, a door test, the weather place, readings from the board |
+| Workshop | door and gate travel and speed, a door test, the weather place, the time zone, readings from the board |
 
 `http://parker.local/#kids` is the page for small hands: 36 big pictures of animals and fruits to tap. Nothing else
 can be reached from it until a grown-up holds the corner button.
@@ -51,8 +51,9 @@ weather, with the temperature. Both are picked on the Sound tab, under what the 
 **Weather.** The weather needs a place: type it on the Workshop tab (latitude and longitude). With 0 and 0 nothing is
 asked. Parker then asks open-meteo.com over HTTPS every 20 minutes, with the place rounded to two decimals.
 
-**Clock.** The time comes from the internet's time servers. The time zone is set in `parker.yaml` under `time:` and is
-`UTC` as shipped.
+**Clock.** The time comes from the internet's time servers. The time zone is set on the Workshop tab. "From the
+weather place" is the default: each weather reply sets the clock for that place, so summer time follows by itself.
+With no place set the clock shows UTC. Or pick a fixed offset from UTC; that one has no summer time.
 
 ## The start-up light
 

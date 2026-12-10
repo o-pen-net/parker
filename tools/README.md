@@ -23,6 +23,11 @@ its own open network "Parker". Join it with a phone, and the page that opens let
 keeps that choice and uses it from then on. While nobody is on "Parker", a board that has not reached any Wi-Fi for 15
 minutes restarts and tries again.
 
+The time zone is not part of the build: every board, the release files included, starts on UTC, and the control page
+sets the zone (Workshop, "Time zone"). "From the weather place", the default, takes the offset from each weather
+reply, summer time included, and keeps the last one for the next start; a fixed offset is used as it is. With no
+weather place set, the clock shows UTC.
+
 The same build by hand, without `build.sh`:
 
     docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:stable config parker.yaml

@@ -18,11 +18,12 @@ json.dump(d, open(sys.argv[1] + "/index_short.json", "w"))
 PY
 python3 tools/make_pack.py --public --index "$OUT/index_short.json" --out "$OUT" || { echo "FAIL: the short pack"; exit 1; }
 CXX="g++ -std=gnu++17 -Wall -Wextra -O1 -Itests/stubs"
-for t in test_games test_engine test_weather test_volume test_pack; do run $CXX -o "$OUT/$t" tests/$t.cpp; done
+for t in test_games test_engine test_weather test_volume test_pack test_clock_zone; do run $CXX -o "$OUT/$t" tests/$t.cpp; done
 run $CXX -DSTUB_REAL_TASKS -o "$OUT/test_pack_upload" tests/test_pack_upload.cpp -lcrypto -lpthread
 run $CXX -o "$OUT/host" tools/host.cpp
 run $CXX -o "$OUT/games_lights_bin" tools/games_lights.cpp
 for t in test_games test_engine test_weather test_volume; do run sh -c "cd '$OUT' && ./$t"; done
+run "$OUT/test_clock_zone" parker.yaml
 run "$OUT/test_pack" "$OUT/songs.pack" "$OUT/songs_public.pack"
 run "$OUT/test_pack_upload" "$OUT/songs.pack" "$OUT/songs_public.pack"
 run sh -c "'$OUT/host' effects 2 | head -c 64 | head -1"

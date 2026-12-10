@@ -25,6 +25,7 @@ esphome:
     - include/eyes_art.h               # two small stored pictures for the screens: a bell and a little car
     - include/eyes_show.h              # the screens as performers in a show (conductor, bells, car, moon, snow ...)
     - include/engine_rec.h             # "Borrow my engine": records a few seconds from the microphone, plays them back
+    - include/clock_zone.h             # the clock's time zone: from the weather place or a fixed offset (control page)
     - include/weather.h                # today's weather for the clock and weather screens (asks open-meteo.com)
     - include/stage_art.h              # stored pictures for the games' screens
     - include/stage.h                  # the screens in the games: clock, weather, engine, last car home, deliveries
@@ -120,12 +121,13 @@ wifi:
 
 captive_portal:
 
-# The clock (for the clock screens) comes from the internet's time servers. The time zone is set here, UTC by
-# default: change it to yours before you install.
+# The clock (for the clock screens) comes from the internet's time servers. The time zone is set on the control
+# page (Workshop, "Time zone"): from the weather place, or a fixed offset. UTC below is only the start value, until
+# the page's setting is applied a moment after the start (the 500 ms interval, with clock_zone.h).
 time:
   - platform: sntp
     id: garage_clock
-    timezone: UTC                 # set yours, e.g. Europe/London or America/New_York
+    timezone: UTC                 # the start value; the control page sets the zone
 
 # The weather is fetched by weather.h on its own task; this entry is here so the build includes the encrypted web
 # client and the list of trusted certificates that it uses.
@@ -224,6 +226,9 @@ web_server:
       sorting_weight: -100
 
 globals:
+  # the weather place's last offset from UTC, kept so the clock is right straight after a restart (clock_zone.h)
+  - { id: tz_place_have, type: bool, restore_value: yes, initial_value: "false" }
+  - { id: tz_place_secs, type: int32_t, restore_value: yes, initial_value: "0" }
   - { id: show_eyes_before, type: int, restore_value: no, initial_value: "0" }
   - { id: show_track, type: int, restore_value: no, initial_value: "0" }
   - { id: sync_i, type: int, restore_value: no, initial_value: "0" }
@@ -524,6 +529,17 @@ number:
     initial_value: 0
 
 select:
+  # the clock's time zone: from the weather place (each weather reply's offset, summer time included), or a fixed
+  # offset (no summer time). The order must match clock_zone.h (tests/test_clock_zone.cpp checks it).
+  - platform: template
+    id: tz_choice
+    name: "Setup: time zone"
+    icon: "mdi:map-clock"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "From the weather place"
+    options: ["From the weather place", "UTC-12", "UTC-11", "UTC-10", "UTC-9:30", "UTC-9", "UTC-8", "UTC-7", "UTC-6", "UTC-5", "UTC-4", "UTC-3:30", "UTC-3", "UTC-2:30", "UTC-2", "UTC-1", "UTC", "UTC+1", "UTC+2", "UTC+3", "UTC+3:30", "UTC+4", "UTC+4:30", "UTC+5", "UTC+5:30", "UTC+5:45", "UTC+6", "UTC+6:30", "UTC+7", "UTC+8", "UTC+8:45", "UTC+9", "UTC+9:30", "UTC+10", "UTC+10:30", "UTC+11", "UTC+12", "UTC+12:45", "UTC+13", "UTC+13:45", "UTC+14"]
   - platform: template
     id: eyes_mode
     name: "Eyes"
@@ -1605,6 +1621,7 @@ text_sensor:
   - { platform: template, id: ts_weather, name: "Weather: now", icon: "mdi:weather-partly-cloudy", update_interval: never }
   - { platform: template, id: ts_weather_at, name: "Weather: updated", icon: "mdi:update", update_interval: never }
   - { platform: template, id: ts_time, name: "Parker time", icon: "mdi:clock-outline", update_interval: never }
+  - { platform: template, id: ts_clock_zone, name: "Clock: time zone", icon: "mdi:map-clock", update_interval: never }
   - { platform: template, id: ts_songs, name: "Songs", icon: "mdi:music-box-multiple", entity_category: diagnostic, update_interval: never }     # the song pack: how many, how full, or what is wrong
   - platform: template
     name: "Storage map"                   # what takes the space, in bytes (written by tools/storage_map.py before a build)
@@ -1615,10 +1632,10 @@ text_sensor:
     lambda: |-
       // the program slot's parts are measured at build time; the songs are what the song pack holds right now
       static const char *const TITLE[] = {"Rossini: William Tell", "The wheels on the bus", "Old MacDonald had a farm", "Twinkle, twinkle, little star", "Jingle bells", "We wish you a merry Christmas", "Deck the halls", "Silent night", "O Tannenbaum"};
-      const uint32_t slot = 3670016, slot_used = 2246879;
+      const uint32_t slot = 3670016, slot_used = 2250011;
       char b[48];
       snprintf(b, sizeof(b), "total=%u;used=%u;", (unsigned) (slot + pack::area()), (unsigned) (slot_used + pack::used()));
-      std::string s = std::string(b) + "Program=1600632;Page=48702;Voice words=0;Test sounds=136678;Game voices=460867";
+      std::string s = std::string(b) + "Program=1603159;Page=49307;Voice words=0;Test sounds=136678;Game voices=460867";
       for (int i = 0; i < shows::N_SHOWS; i++) {
         const uint32_t n = pack::length(shows::TRACK_KEY[i]);
         if (n) { snprintf(b, sizeof(b), "=%u", (unsigned) n); s += std::string(";Track: ") + TITLE[i] + b; }
@@ -2296,6 +2313,28 @@ interval:
           const float lat = id(weather_lat).state, lon = id(weather_lon).state;
           const bool had = sky::info().have; const uint32_t had_at = sky::info().at_ms;
           sky::tick(now, std::isnan(lat) ? 0.0f : lat, std::isnan(lon) ? 0.0f : lon, wifi::global_wifi_component->is_connected(), quiet);
+          {  // the clock's time zone (clock_zone.h): every reading of the local time goes through ESPHome's zone
+            clockzone::Place &zp = clockzone::place();
+            static bool zone_loaded = false;
+            if (!zone_loaded) { zone_loaded = true; zp.have = id(tz_place_have); zp.secs = id(tz_place_secs); }
+            const bool placed = sky::place_set(std::isnan(lat) ? 0.0f : lat, std::isnan(lon) ? 0.0f : lon);
+            const sky::Info &wi = sky::info();
+            const bool fresh = wi.have && (!had || wi.at_ms != had_at);
+            if (clockzone::keep(zp, placed, fresh, wi.has_offset, wi.utc_offset, wi.zone)) { id(tz_place_have) = zp.have; id(tz_place_secs) = zp.secs; }
+            const auto choice = id(tz_choice).active_index();
+            const clockzone::InForce f = clockzone::in_force(choice.has_value() ? (int) choice.value() : 0, placed, zp);
+            static int32_t zone_applied = 0;                  // the start value is UTC (time: above)
+            if (f.secs != zone_applied) {
+              zone_applied = f.secs;
+              esphome::time::ParsedTimezone tz{};              // no summer time rule: the offset already includes it
+              tz.std_offset_seconds = -f.secs;                 // ESPHome counts this west of UTC
+              tz.dst_offset_seconds = -f.secs;
+              esphome::time::set_global_tz(tz);
+              ESP_LOGI("clock", "time zone now %s", clockzone::text(f, zp.zone));
+            }
+            const char *zt = clockzone::text(f, zp.zone);
+            if (!id(ts_clock_zone).has_state() || id(ts_clock_zone).state != zt) id(ts_clock_zone).publish_state(zt);
+          }
           static char at[8] = "never";
           const auto tm = id(garage_clock).now();
           if (sky::info().have && (!had || sky::info().at_ms != had_at) && tm.is_valid()) snprintf(at, sizeof(at), "%02d:%02d", tm.hour, tm.minute);

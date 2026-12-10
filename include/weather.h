@@ -4,12 +4,15 @@
 // longitude; 0 and 0 = no place set, nothing is asked). The request runs on its own small task, so the lights, the
 // screens and a show never wait for the network. Asked again every 20 minutes; after a failure, in 2 minutes.
 // The place is sent rounded to 2 decimals (about 1 km), over an encrypted connection.
+// Each reply also says the place's offset from UTC (summer time included) and its zone's name; parker.yaml sets the
+// clock's time zone from them when the control page says so (clock_zone.h).
 #pragma once
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "clock_zone.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -41,6 +44,9 @@ struct Info {
   bool day = true;
   uint8_t kind = CLOUDY;
   uint32_t at_ms = 0;            // when it arrived (millis)
+  bool has_offset = false;       // the reply said the place's offset from UTC
+  int32_t utc_offset = 0;        // seconds east of UTC, summer time included
+  char zone[40] = "";            // the zone's name, for example Europe/London (empty if not sent)
 };
 struct Job {
   volatile bool running = false;
@@ -80,6 +86,7 @@ inline bool parse(const char *body, Info &o) {
   // today's high and low come last in the answer: without them the answer was cut off, and is refused (G2-13)
   if (!num_after(day, "\"temperature_2m_max\"", hi) || !num_after(day, "\"temperature_2m_min\"", lo)) return false;
   if (t < -80 || t > 70) return false;
+  o.has_offset = clockzone::offset_of(body, o.utc_offset, o.zone, sizeof(o.zone));
   o.temp = t; o.code = (int) c; o.day = d > 0.5f; o.wind = w; o.hi = hi; o.lo = lo; o.kind = kind_of((int) c); o.have = true;
   return true;
 }

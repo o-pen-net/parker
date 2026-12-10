@@ -80,7 +80,7 @@ const micOff = () => has(MICSW) && !isOn(MICSW);
 const KNOWN = [...Object.values(E), ...STRIPS, ...MOTORS.map(m => m[2]), RESTART, FW];
 const GAME = "text_sensor/Game", GSOUND = "switch/Games: sound", WNOW = "text_sensor/Weather: now",
 WUPD = "text_sensor/Weather: updated", WSPEAK = "switch/Weather: speak", LAT = "number/Setup: weather latitude",
-LON = "number/Setup: weather longitude", GTIME = "text_sensor/Parker time", ESTATE = "text_sensor/Engine: state",
+LON = "number/Setup: weather longitude", TZ = "select/Setup: time zone", TZNOW = "text_sensor/Clock: time zone", GTIME = "text_sensor/Parker time", ESTATE = "text_sensor/Engine: state",
 ELOUD = "sensor/Engine: loudness", LSTAGE = "text_sensor/Last car home: stage", LSLEEP = "switch/Last car home: say sleep tight",
 DSTATE = "text_sensor/Delivery: state", BIGF = "sensor/Big memory free", BIGS = "sensor/Big memory size";
 
@@ -466,7 +466,7 @@ player() ? "Paused while music or a show plays." : "Not listening right now. It 
 function workshop() {
 const c = range(E.count), w = range(E.wait);
 return computer() + storage() + (logs.length ? fold("logFold", "Log", `<div class="railRow"><small id="logNote"></small>${key("hold", "hold", "Hold", `role="switch" aria-checked="${!!held}"`)}</div><pre id="log" tabindex="0" aria-label="Parker log"></pre>`) : "") +
-shows() + wxPlace() + `<div class="micPlate"><div class="railRow"><h2>Microphone</h2><span class="micSlots" aria-hidden=true>ııı</span></div>
+shows() + wxPlace() + tzPlace() + `<div class="micPlate"><div class="railRow"><h2>Microphone</h2><span class="micSlots" aria-hidden=true>ııı</span></div>
 <div class="meter" aria-hidden=true><i id="levelBar"></i><b id="peakMark"></b></div>
 <div class="meterRead"><span>Level <b id="level"></b></span><span>Peak <b id="peak"></b></span></div>${micOff() ? `<p class="note">The microphone is off (Sound, Voice).</p>` : ""}</div>
 <div class="sensorLine">Listening for words <b id="listen"></b></div>
@@ -776,6 +776,15 @@ return fold("wxFold", `Weather place <strong>${where(la, lo)}</strong>`, `<label
 `<b>${esc(p.name)}</b><small>${esc([p.admin1, p.country].filter(Boolean).join(", "))} · ${where(p.latitude, p.longitude)}</small>`, `data-n="${i}"`)).join(""), "matches") : "") +
 `<h3>Or type the numbers</h3><div class="testInputs">${input("lat", "Latitude", la, range(LAT))}${input("lon", "Longitude", lo, range(LON))}</div>${key("placeReview", "placeReview", "Review place")}
 <p class="note">Parker asks open-meteo.com for the weather at this place, rounded to about 1 km. 0 and 0 means no place.</p>`);
+}
+function tzPlace() {
+if (!has(TZ)) return "";
+const t = get(TZ), v = t.value, opts = t.option || [], fixed = v !== opts[0], now = txt(TZNOW);
+return fold("tzFold", `Time zone <strong>${esc(fixed ? v : "From the weather place")}</strong>`, `<label class="draftLabel" for="tzPick">Time zone</label>
+<select id="tzPick">${opts.map(o => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>` +
+(now != null ? `<p class="sensorLine">Clock <b>${esc(cap(now))}</b></p>` : "") +
+`<p class="note">${fixed ? "A fixed offset has no summer time: change it by hand when the clocks change." :
+"Each weather reply sets the clock, so summer time follows by itself. With no place set, the clock shows UTC."}</p>`);
 }
 async function lookUp() {
 const q = $("town")?.value.trim();
@@ -1276,6 +1285,7 @@ $(k + "Out").value = el.value + el.dataset.unit + boostWord(k, +el.value); el.st
 });
 D.addEventListener("change", e => {
 const el = e.target, k = el.dataset.range;
+if (el.id === "tzPick") { if (link === "live") send(url(TZ, "set", { option: el.value })); return; }
 if (!k) return;
 dragging = false;
 if (link !== "live") return;
@@ -1376,6 +1386,11 @@ ents[E.eyes].option.push("Clock", "Weather");
 for (const b of ["Clock: show", "Weather: show"]) ents["button/" + b] = { id: "button/" + b };
 [[GAME, "none"], [ESTATE, "empty"], [LSTAGE, "off"], [DSTATE, "idle"], [WNOW, "partly cloudy, 3 C (today -1 to 5), day"], [WUPD, hm()], [GTIME, hm()], [ELOUD, 0]].forEach(a => ents[a[0]] = { id: a[0], value: a[1], state: a[1] });
 sw(GSOUND, true); sw(WSPEAK, false); sw(LSLEEP, false); nm(LAT, 0, -90, 90, .01); nm(LON, 0, -180, 180, .01);
+ents[TZ] = { id: TZ, value: "From the weather place", state: "From the weather place", option: ["From the weather place", "UTC-12", "UTC-11", "UTC-10", "UTC-9:30", "UTC-9", "UTC-8", "UTC-7", "UTC-6", "UTC-5", "UTC-4", "UTC-3:30", "UTC-3", "UTC-2:30", "UTC-2", "UTC-1", "UTC", "UTC+1", "UTC+2", "UTC+3", "UTC+3:30", "UTC+4", "UTC+4:30", "UTC+5", "UTC+5:30", "UTC+5:45", "UTC+6", "UTC+6:30", "UTC+7", "UTC+8", "UTC+8:45", "UTC+9", "UTC+9:30", "UTC+10", "UTC+10:30", "UTC+11", "UTC+12", "UTC+12:45", "UTC+13", "UTC+13:45", "UTC+14"] };
+const tzNow = () => { const v = ents[TZ].value; tx(TZNOW, v !== ents[TZ].option[0] ? v + ", fixed (no summer time)" :
+!+ents[LAT].value && !+ents[LON].value ? "no place set: the clock shows UTC" : /asking/.test(ents[WNOW].value) ? "no weather reply yet: the clock shows UTC" :
+"UTC+1, from the weather place (Europe/Paris)"); };
+tzNow();
 let gT = [], loud = 0, take = 0, lastV = 0;
 const gl = (ms, f) => gT.push(setTimeout(f, ms));
 const game = g => { gT.forEach(clearTimeout); gT = []; clearInterval(loud); set(ELOUD, { value: 0 }); tx(GAME, g); };
@@ -1440,10 +1455,11 @@ if (dom === "button") buttons[name]?.();
 else if (dom === "switch") { if (id === E.doors) doors(action === "turn_on"); else if (id === E.gate) gate(action === "turn_on"); else sw(id, action === "turn_on"); }
 else if (dom === "number") {
 set(id, { value: String(+p.value), state: String(+p.value) });
-if (id === LAT || id === LON) { tx(WNOW, "asking"); later(1200, () => { tx(WNOW, "rain, 4 C (today 1 to 6), night"); tx(WUPD, hm()); }); }
+if (id === LAT || id === LON) { tx(WNOW, "asking"); tzNow(); later(1200, () => { tx(WNOW, "rain, 4 C (today 1 to 6), night"); tx(WUPD, hm()); tzNow(); }); }
 }
 else if (dom === "select") {
 set(id, { value: p.option, state: p.option });
+if (id === TZ) tzNow();
 if (id === SCENE) for (const k of STRIPS) set(k, p.option === "Off" ? OFF : { ...ON, effect: TOGETHER });
 }
 else if (dom === "light") {
