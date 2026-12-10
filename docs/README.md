@@ -34,6 +34,20 @@ can be reached from it until a grown-up holds the corner button.
 The page is stored on the board (`web/app.js`, `web/app.css`) and talks to it by entity name, so renaming an entity
 in `parker.yaml` needs the same change in `web/app.js`.
 
+## Clock and weather on the screens
+
+<p>
+  <img src="screens_clock.gif" width="400" alt="The clock: hours on the left screen, minutes on the right">
+</p>
+<p>
+  <img src="screens_weather_sun.gif" width="400" alt="Weather by day: sun, a cloud and 14 degrees">
+  <img src="screens_weather_rain.gif" width="400" alt="Weather at night: rain and 4 degrees">
+</p>
+
+The clock shows the hours on the left screen and the minutes on the right, with a little car underneath that drives
+across when the minute turns and puts on a short act on the hour. The weather shows a pigeon on the roof in today's
+weather, with the temperature. Both are picked on the Sound tab, under what the eyes show.
+
 **Weather.** The weather needs a place: type it on the Workshop tab (latitude and longitude). With 0 and 0 nothing is
 asked. Parker then asks open-meteo.com over HTTPS every 20 minutes, with the place rounded to two decimals.
 

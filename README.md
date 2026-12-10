@@ -12,6 +12,10 @@ small screens on the billboard are its eyes: half asleep while everything is shu
   <img src="docs/screens_cow.gif" width="400" alt="The cow walks onto the two screens">
   <img src="docs/screens_pony.gif" width="400" alt="The pony gallops across the two screens with a wheel">
 </p>
+<p align="center">
+  <img src="docs/screens_clock.gif" width="400" alt="The clock on the two screens: the hour turns and a little car tows it in">
+  <img src="docs/screens_weather_rain.gif" width="400" alt="The weather on the two screens: a pigeon under an umbrella in the rain, 4 degrees">
+</p>
 
 It plays games with the cars, puts on music shows with its doors, lights and eyes, tells the time, knows the weather
 and says good night. Two touch pads work the doors and the star gate. Everything else is on a page Parker serves to
