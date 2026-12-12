@@ -28,9 +28,7 @@ inline const char *text() {
   }
 }
 
-// Write the kept record of the last program crash (kind, place in the program as addresses) to the log, where a
-// computer on the home network can read it (the page's log stream). The record lives in memory that survives a
-// restart but not a power cut, so a crash can be looked into without a cable.
+// Print the kept record of the last crash to the serial log. It survives a restart and is lost at power-off.
 // The addresses belong to the build that crashed: keep each uploaded build's .elf file to decode them.
 inline void print_crash() {
 #ifdef USE_ESP32_CRASH_HANDLER

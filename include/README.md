@@ -19,6 +19,9 @@ listed under `includes:` in `parker.yaml`. The parts marked *PC* have no chip co
 | `clock_zone.h` | the clock's time zone, set on the control page: the weather place's offset or a fixed one, and what the page says about it (*PC*) |
 | `sound_pack.h` | the songs' own area of the flash: finds the songs, takes a new pack over Wi-Fi (*PC*) |
 | `sound_volume.h` | the volume setting as the player's own volume (*PC*) |
+| `workshop.h` | the pad gestures, workshop timer and microphone switch (*PC* except for storage) |
+| `workshop_settings.h` | checks motor settings and weather changes before saving (*PC* with stand-ins for ESPHome) |
+| `eye_status.h` | the setup name and password, workshop padlock, update code and microphone dot on the eyes (*PC*) |
 | `boot_info.h` | why the board last restarted (the start-up light's colour) |
 | `eyes.h` | the eye shapes and expressions, one eye per screen |
 | `eyes_show.h`, `eyes_art.h` | the screens as performers in a show, and their two stored pictures |
@@ -31,7 +34,7 @@ listed under `includes:` in `parker.yaml`. The parts marked *PC* have no chip co
 | `zoo2.h`, `zoo2_art.h` | things 0 to 11 drawn on the picture engine |
 | `zoo3.h`, `zoo3_art.h` | the lion, elephant, owl and fish drawn on the picture engine |
 | `story_tell.h`, `story_tell_art.h` | the screens of the William Tell show |
-| `audio_tap.h` | test aid: the microphone's raw samples on TCP port 7777, only while its switch is on |
 | `voice_commands.yaml` | experimental voice commands, not built in unless `parker.yaml` includes it |
 
+The local [garage_net component](../components/garage_net/) handles Wi-Fi setup, web requests and the update lock.
 The control page is in [web/](../web/README.md), the flash layout in [partitions/](../partitions/README.md).

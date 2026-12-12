@@ -5,7 +5,7 @@
 # (Debian or Ubuntu: sudo apt install g++ libssl-dev python3-pil). Run from anywhere; takes about a minute.
 set -u -o pipefail
 cd "$(dirname "$0")/.."
-OUT=${TMPDIR:-/tmp}/parker-tests; rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=$(mktemp -d "${TMPDIR:-/tmp}/parker-tests.XXXXXXXX") || exit 1
 pass=0; fail=0
 run() { echo "== $*"; if "$@"; then echo "-> PASS"; pass=$((pass+1)); else echo "-> FAIL (exit $?)"; fail=$((fail+1)); fi; }
 # two song packs: the full one, and a shorter one (the first three tracks left out) for the upload test
@@ -18,11 +18,12 @@ json.dump(d, open(sys.argv[1] + "/index_short.json", "w"))
 PY
 python3 tools/make_pack.py --public --index "$OUT/index_short.json" --out "$OUT" || { echo "FAIL: the short pack"; exit 1; }
 CXX="g++ -std=gnu++17 -Wall -Wextra -O1 -Itests/stubs"
-for t in test_games test_engine test_weather test_volume test_pack test_clock_zone; do run $CXX -o "$OUT/$t" tests/$t.cpp; done
+for t in test_games test_engine test_weather test_volume test_workshop test_network test_settings test_pack test_clock_zone; do run $CXX -o "$OUT/$t" tests/$t.cpp; done
 run $CXX -DSTUB_REAL_TASKS -o "$OUT/test_pack_upload" tests/test_pack_upload.cpp -lcrypto -lpthread
 run $CXX -o "$OUT/host" tools/host.cpp
 run $CXX -o "$OUT/games_lights_bin" tools/games_lights.cpp
-for t in test_games test_engine test_weather test_volume; do run sh -c "cd '$OUT' && ./$t"; done
+for t in test_games test_engine test_weather test_volume test_workshop test_network test_settings; do run sh -c "cd '$OUT' && ./$t"; done
+if command -v node > /dev/null; then run node tests/test_panel.js; else echo "Skipping the control page test (needs Node.js)."; fi
 run "$OUT/test_clock_zone" parker.yaml
 run "$OUT/test_pack" "$OUT/songs.pack" "$OUT/songs_public.pack"
 run "$OUT/test_pack_upload" "$OUT/songs.pack" "$OUT/songs_public.pack"

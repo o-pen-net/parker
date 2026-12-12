@@ -2,15 +2,15 @@
 
   python3 tools/send_pack.py <garage address> [dist/songs.pack] [--bind <this computer's address on the Wi-Fi>]
 
-What it does: checks the garage is not playing, switches "Songs: accept a new pack" on, sends the pack to port 7778
-and prints the garage's answers. From the moment the garage answers OK its old songs are gone; if the transfer
-breaks off, the garage has no songs (everything else works) until the pack is sent again. Takes a few minutes.
+Hold both pads together for five seconds first. This tool asks the unlocked garage to accept one pack on port 7778.
+The garage checks the whole pack in memory before replacing the old songs. Keep power on until DONE. If memory is
+short, use a smaller pack or install over USB.
 Progress is also written to send_progress.txt next to the pack (done / total bytes, rate, time left)."""
 import hashlib, json, socket, struct, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
-def main():
+def main(connect=socket.create_connection):
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 7778      # tests: another port, no switch
     cut = int(sys.argv[sys.argv.index("--cut-after") + 1]) if "--cut-after" in sys.argv else 0      # tests: break off after this many bytes
@@ -27,35 +27,41 @@ def main():
     def source():
         return (bind, 0) if bind else None
     def post(p):
-        req = urllib.request.Request(f"http://{host}/{p}", data=b"", method="POST", headers={"Content-Length": "0"})
         opener = urllib.request.build_opener()
         if bind:
             import http.client
             class H(urllib.request.HTTPHandler):
                 def http_open(self, r): return self.do_open(lambda h, **k: http.client.HTTPConnection(h, source_address=(bind, 0), **k), r)
             opener = urllib.request.build_opener(H)
-        return opener.open(req, timeout=8).status
+        with opener.open(f"http://{host}/control-key", timeout=8) as response:
+            key = response.read(33).decode("ascii")
+        if len(key) != 32 or any(c not in "0123456789abcdefABCDEF" for c in key):
+            raise ValueError("Check the garage address and its Wi-Fi connection.")
+        req = urllib.request.Request(f"http://{host}/{p}", data=b"", method="POST", headers={"X-Garage": key})
+        with opener.open(req, timeout=8) as response:
+            return response.status
     print(f"pack: {path.name}, {count} songs, {total} bytes; garage: {host}")
     if "--port" not in sys.argv:
+        print("Unlock the workshop first by holding both pads together for 5 seconds.")
         post("switch/" + urllib.parse.quote("Songs: accept a new pack") + "/turn_on")
         time.sleep(0.6)
-    s = socket.create_connection((host, port), timeout=15, source_address=source())
+    s = connect((host, port), timeout=15, source_address=source())
     s.sendall(f"MGUP {total} {sha}\n".encode())
     s.sendall(data[:4096])
     f = s.makefile("rb")
     line = f.readline().decode().strip()
     if line != "OK":
         print("Parker said:", line or "(nothing)"); return 1
-    print("Parker accepted it: the old songs are gone from this moment")
+    print("Parker is receiving the pack. Keep the power on until DONE.")
     t0 = time.time(); sent = 4096; prog = path.parent / "send_progress.txt"
-    s.settimeout(60)
+    s.settimeout(180)
     while sent < total:
         n = s.send(data[sent:sent + 16384]); sent += n
         if cut and sent >= cut:
             print("test: breaking off after", sent, "bytes"); s.close(); return 2
         el = time.time() - t0; rate = (sent - 4096) / el if el > 0 else 0
         prog.write_text(f"sending {sent} / {total} bytes ({sent * 100 // total} %), {rate / 1000:.0f} kB/s, about {(total - sent) / rate if rate else 0:.0f} s left\n")
-    prog.write_text(f"all {total} bytes sent in {time.time() - t0:.0f} s; Parker is checking what it stored\n")
+    prog.write_text(f"all {total} bytes sent in {time.time() - t0:.0f} s; Parker is checking and writing the pack\n")
     last = ""
     while True:
         line = f.readline().decode().strip()

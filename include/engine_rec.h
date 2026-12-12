@@ -80,7 +80,7 @@ inline float level_of(float rms_fs) {
 }
 
 // From the microphone's task. `now_ms` is the main loop's clock (millis()).
-inline void feed(const std::vector<uint8_t> &d, uint32_t now_ms) {
+template<class Samples> inline void feed(const Samples &d, uint32_t now_ms) {
   Rec &r = rec();
   const size_t count = d.size() / 4;
   if (!count) return;

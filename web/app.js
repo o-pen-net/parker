@@ -76,7 +76,13 @@ SCREENS = ["binary_sensor/Screen 1 found (GPIO 8 and 9)", "binary_sensor/Screen 
 LSHOW = "switch/Setup: light show opens doors and gate first", MEASURE = "Setup: measure sound delay",
 DELAY = "sensor/Setup: measured sound delay (ms)", FALLBACK = "number/Setup: show sound delay (ms)",
 VOICE = "switch/Voice commands", WORDS = "text_sensor/Voice: words", HEARD = "text_sensor/Voice: last heard", MICSW = "switch/Microphone";
-const micOff = () => has(MICSW) && !isOn(MICSW);
+const OPEN = "binary_sensor/Workshop unlocked", RUNNING = "binary_sensor/Microphone running",
+SAVEFAIL = "binary_sensor/Microphone save failed", PACK = "switch/Songs: accept a new pack", CLEAR = "Weather: clear location";
+const unlocked = () => isOn(OPEN), micOff = () => !isOn(MICSW), hearing = () => !micOff() && isOn(RUNNING);
+const LOCKED = "Workshop locked. Hold both pads together for 5 seconds to unlock it for 10 minutes.";
+const MIC_OFF = "Microphone is off. To switch it on, unlock the workshop at the garage and go to Sound.";
+const micStatus = () => !has(MICSW) ? "Waiting for microphone status." : micOff() ? "Microphone is off." :
+hearing() ? "Microphone is on." : "Microphone switched on. Waiting for sound input.";
 const KNOWN = [...Object.values(E), ...STRIPS, ...MOTORS.map(m => m[2]), RESTART, FW];
 const GAME = "text_sensor/Game", GSOUND = "switch/Games: sound", WNOW = "text_sensor/Weather: now",
 WUPD = "text_sensor/Weather: updated", WSPEAK = "switch/Weather: speak", LAT = "number/Setup: weather latitude",
@@ -157,7 +163,7 @@ let swatches = [];
 let soundSent = "", test = null, lastHtml = "", lastDrive = "", dragging = false;
 let level = null, peak = null, eyeFrame = "", lastRead = "";
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-let logs = [], logN = 0, held = null, logTop = 0, heardAt = 0, upAt = 0, measuring = 0;
+let heardAt = 0, upAt = 0, measuring = 0;
 let upd = "", updDrop = false, updOff = 0, updDone = 0, fwBefore = null;
 let veh = 0, listenAt = 0, invite = 0, engWas = "", places = null, openWx = false;
 
@@ -367,12 +373,12 @@ return body + fold("openingSetup", "When the doors open", slider("normal", "Bay 
 }
 function sound() {
 const opts = get(E.eyes)?.option || [], cur = get(E.eyes)?.value;
-return `<div class="soundPlate"><div class="grille" aria-hidden=true></div><div><h2>Speaker</h2><p id="speaker"></p></div></div>` + (tracks2() ? `<h3 class="checks">Songs<small>Sound only. Doors, gate and lights stay as they are.</small></h3>` +
+return voice() + `<div class="soundPlate"><div class="grille" aria-hidden=true></div><div><h2>Speaker</h2><p id="speaker"></p></div></div>` + (tracks2() ? `<h3 class="checks">Songs<small>Sound only. Doors, gate and lights stay as they are.</small></h3>` +
 group("Play a song", tracks2().map((t, i) => { const [who, what] = splitTitle(t); return key("songOnly" + i, "songOnly",
 `<span class="notePlay" aria-hidden=true>▶</span><span><b>${esc(what)}</b>${who ? `<small>${esc(who)}</small>` : ""}</span>`, `data-v="${esc(t)}"`); }).join(""), "tracks") +
 `<h3 class="checks">Sound checks<small>Short test sounds.</small></h3>` : "") +
 group("Play a sound", tracks.map((t, i) => key("track" + i, "track", `<span class="notePlay" aria-hidden=true>▶</span><span><b>${t[0]}</b><small>${t[1]}</small></span>`, `data-n="${i}"`)).join(""), "tracks") +
-key("quiet", "quiet", "Stop sound") + slider("volume", "Volume", num(E.vol), range(E.vol)) + voice() +
+key("quiet", "quiet", "Stop sound") + slider("volume", "Volume", num(E.vol), range(E.vol)) +
 `<div class="billboard"><div id="largeEyes"></div><h2>Billboard eyes</h2></div>` +
 group("Eye expression", opts.map((m, i) => key("mood" + i, "mood", eyeIcon(eyeNo(m, i)) + `<span>${esc(moodLabel(m))}</span>`, `data-v="${esc(m)}" ${pressed(cur === m)}`)).join(""), "moods") + billboardMore();
 }
@@ -384,7 +390,7 @@ return key("setting" + i, "setting", `<span><b>${m[0]}</b><small>${m[1]}</small>
 `class="setting" data-n="${i}"${has(m[2]) ? "" : " disabled"}`);
 }).join(""));
 }
-// ---- round 4: garage computer, storage, log, shows (Workshop), voice (Sound)
+// ---- round 4: garage computer, storage, shows (Workshop), voice (Sound)
 const MB = 1048576;
 const size = b => b < MB / 10 ? M.round(b / 1024) + " kB" : (b / MB).toFixed(1) + " MB";
 const span = s => { const d = s / 86400 | 0, h = s / 3600 % 24 | 0, m = s / 60 % 60 | 0;
@@ -432,24 +438,13 @@ return `<div class="store"><div class="railRow"><h2>Storage</h2><small>${size(us
 ${by.Free < total / 20 ? `<p class="warn">Almost full: ${size(by.Free)} free.</p>` : ""}<h3>What uses the most</h3>
 <ol class="usage">${parts.map(p => `<li><span>${esc(p[0])}</span><b>${size(p[1])}</b><i style="--w:${(p[1] / top * 100).toFixed(1)}%;--c:${STORE[p[2]]}"></i></li>`).join("")}</ol></div>`;
 }
-function addLog(line) {
-logs.push(line.replace(/\x1b\[[0-9;]*m/g, "")); logN++;
-if (logs.length > 80) logs.shift();
-if (logs.length === 1) render();
-showLog();
-}
-function showLog() {
-const el = $("log"); if (!el) return;
-el.innerHTML = (held ? held.lines : logs).map(l => { const lv = /^\[([EWDV])\]/.exec(l)?.[1]; return `<span${lv ? ` class="${lv}"` : ""}>${esc(l)}</span>`; }).join("\n");
-el.scrollTop = held ? logTop : el.scrollHeight;
-$("logNote").textContent = held ? `Held, ${logN - held.n} new ${logN - held.n === 1 ? "line" : "lines"}` : "Newest at the bottom";
-}
 function shows() {
 const btn = has("button/" + MEASURE), d = num(DELAY);
 if (!has(LSHOW) && !btn && !has(DELAY) && !has(FALLBACK)) return "";
 return fold("showsFold", "Shows", (has(LSHOW) ? `<div class="railRow"><span id="lshowLabel"><b>Light show opens doors and gate first</b><small>So the lights inside can be seen.</small></span>${sw2("lshow", isOn(LSHOW), "lshowLabel")}</div>` : "") +
 (btn || has(DELAY) ? `<h3>Sound delay</h3><p class="note">Plays five short tones and listens for them: how long the speaker takes to sound. A check only: the shows keep time with the music by themselves. Takes about 8 s.</p>` : "") +
-(btn ? key("measure", "measure", measuring ? "Measuring" : "Measure sound delay", measuring ? `disabled aria-busy="true"` : "") : "") +
+(btn ? key("measure", "measure", measuring ? "Measuring" : "Measure sound delay", measuring ? `disabled aria-busy="true"` : hearing() ? "" : "disabled") : "") +
+(btn && !hearing() ? `<p class="note">${micOff() ? MIC_OFF : micStatus()}</p>` : "") +
 (has(DELAY) ? `<div class="sensorLine">Measured <b>${d == null || d < 0 ? "Not yet, or not heard" : M.round(d) + " ms"}</b></div>` : "") +
 (has(FALLBACK) ? `<div class="sensorLine">Kept value <b>${fmt(num(FALLBACK), "ms")}</b></div>` : ""));
 }
@@ -457,18 +452,26 @@ function voice() {
 if (![VOICE, WORDS, HEARD, MICSW].some(has)) return "";
 const on = !has(VOICE) || isOn(VOICE), ear = on && isOn(E.listen) && !micOff();
 const words = (txt(WORDS) || "").split("|").map(p => { const i = p.indexOf("="); return i < 0 ? [p.trim(), ""] : [p.slice(0, i).trim(), p.slice(i + 1).trim()]; }).filter(w => w[0]);
-return `<div class="voicePlate"><div class="railRow"><h2 id="voiceLabel">${has(VOICE) ? "Voice" : "Microphone"}</h2>${has(VOICE) ? sw2("voice", on, "voiceLabel") : ""}</div>
-${has(MICSW) ? swRow("micsw", isOn(MICSW), "Microphone", `Off: Parker hears nothing. ${has(VOICE) ? "No voice commands, no" : "No"} engine recording.`) : ""}
-${has(VOICE) ? `<p class="ear${ear ? " live" : ""}">${micOff() ? "The microphone is off." : !on ? "Voice commands are off." : !has(E.listen) ? "It stops listening while music or a show plays." : ear ? "Listening now." :
-player() ? "Paused while music or a show plays." : "Not listening right now. It pauses while music or a show plays."}</p>` : ""}${has(HEARD) ? `<p class="heard">Last heard <b id="heard"></b></p>` : ""}</div>` +
+return `<div class="voicePlate">
+${has(MICSW) ? swRow("micsw", isOn(MICSW), micStatus(), micOff() ? unlocked() ? "Workshop unlocked. You can turn it on now." :
+"Turning it on needs approval at the garage. " + LOCKED : "Anyone can switch it off. This stops recording and listening.") : ""}
+${isOn(SAVEFAIL) ? `<p class="warn" role="alert">Could not save this setting. The microphone may come back on after a restart.</p>${key("micRetry", "micRetry", "Save microphone off again")}` : ""}
+${has(VOICE) ? swRow("voice", on, "Voice commands", on ? "Listen for the words below when the microphone is on." : "To enable, unlock the workshop and turn on the microphone.") : ""}
+${has(VOICE) ? `<p class="ear${ear ? " live" : ""}">${micOff() ? "Microphone is off." : !on ? "Voice commands are off." : !has(E.listen) ? "It ignores words during play." : ear ? "Listening now." :
+player() ? "Paused while music or a show plays." : "Waiting for the word listener."}</p>` : ""}${has(HEARD) ? `<p class="heard">Last heard <b id="heard"></b></p>` : ""}</div>` +
 (words.length ? `<h3 class="checks">Words it knows<small>Say one clearly, in English, from about a metre away.</small></h3><ul class="words">${words.map(w => `<li><b>Say “${esc(w[0])}”</b><small>${esc(w[1])}</small></li>`).join("")}</ul>` : "");
 }
 function workshop() {
 const c = range(E.count), w = range(E.wait);
-return computer() + storage() + (logs.length ? fold("logFold", "Log", `<div class="railRow"><small id="logNote"></small>${key("hold", "hold", "Hold", `role="switch" aria-checked="${!!held}"`)}</div><pre id="log" tabindex="0" aria-label="Parker log"></pre>`) : "") +
+return `<div class="lockPlate" role="status"><h2>${unlocked() ? "Workshop unlocked" : "Workshop locked"}</h2>
+<p>${unlocked() ? "Anyone on this network can now change protected settings or send songs. Firmware updates also need the code under OPEN on the eyes or in the USB serial log. Restart to lock now." :
+"Hold both pads together for 5 seconds to unlock for 10 minutes. Wi-Fi updates, song uploads, motor settings, repeat tests, weather location and turning on the microphone need this approval."}</p>
+${has(PACK) ? swRow("acceptPack", isOn(PACK), "Songs: accept a new pack", "Accept one transfer while unlocked. Use the song sender on your computer.") : ""}
+${DEMO ? key("demoPads", "demoPads", unlocked() ? "Simulate locking" : "Simulate a two-pad hold") : ""}</div>` +
+computer() + storage() +
 shows() + wxPlace() + tzPlace() + `<div class="micPlate"><div class="railRow"><h2>Microphone</h2><span class="micSlots" aria-hidden=true>ııı</span></div>
 <div class="meter" aria-hidden=true><i id="levelBar"></i><b id="peakMark"></b></div>
-<div class="meterRead"><span>Level <b id="level"></b></span><span>Peak <b id="peak"></b></span></div>${micOff() ? `<p class="note">The microphone is off (Sound tab).</p>` : ""}</div>
+<div class="meterRead"><span>Level <b id="level"></b></span><span>Peak <b id="peak"></b></span></div><p class="note">${micStatus()} See Sound to change it.</p></div>
 ${has(E.listen) ? `<div class="sensorLine">Listening for words <b id="listen"></b></div>` : ""}
 <div class="pads"><div><i class="padIcon" aria-hidden=true>▲</i>Door pad<b id="padD"></b></div><div><i class="padIcon" aria-hidden=true>★</i>Star pad<b id="padG"></b></div></div>
 ${key("assign", "assign", `First screen is the left eye <b>${isOn(E.left) ? "On" : "Off"}</b>`, pressed(isOn(E.left)) + (has(E.left) ? "" : " disabled"))}
@@ -522,9 +525,9 @@ if (st == null) return "";
 const rec = /ready|listen|saving/.test(st), take = /saved|playing|kept/.test(st), play = st === "playing";
 const say = { empty: "No engine yet. Press Record, then make an engine noise.", "get ready": "Get ready.", listening: "Listening. Make the engine noise now.",
 saving: "Saving.", saved: "Saved. Pick who drives it.", playing: `Playing as ${VEH[veh][0].toLowerCase()}.` }[st] || cap(st) + ".";
-return `<div class="game"><div class="gameHead">${ico(CAR)}<h3>Borrow my engine</h3></div><p class="gameSay" id="engSay">${say}</p>
-${key("record", "record", `<span class="recDot" aria-hidden=true></span>${rec ? cap(st) : take ? "Record again" : "Record"}`, rec || micOff() ? "disabled" : "")}` +
-(micOff() ? `<p class="note">The microphone is off (Sound, Voice), so nothing new can be recorded.</p>` : "") +
+return `<div class="game"><div class="gameHead">${ico(CAR)}<h3>Borrow my engine</h3></div><p class="gameSay" id="engSay">${!hearing() && !take ? micStatus() : say}</p>
+${key("record", "record", `<span class="recDot" aria-hidden=true></span>${rec ? cap(st) : take ? "Record again" : "Record"}`, rec || !hearing() ? "disabled" : "")}` +
+(micOff() ? `<p class="note">${take ? "Microphone is off. " : ""}Unlock the workshop and switch the microphone on under Sound to record.</p>` : "") +
 (rec ? `<div class="loudRow"><div class="loud" aria-hidden=true><i id="loudBar"></i></div><span class="nuts" id="nuts" aria-hidden=true>${"<i></i>".repeat(4)}</span><b id="secs"></b></div>` : "") +
 (play ? `<div class="road" aria-hidden=true><span>${ico(VEH[veh][2])}</span></div>` : "") +
 group("Who drives it", VEH.map((v, i) => key("veh" + i, "veh", `${ico(v[2])}${v[0]}`, `data-n="${i}" ${pressed(play && veh === i)}${take ? "" : " disabled"}`)).join(""), "vehicles") +
@@ -775,7 +778,8 @@ return fold("wxFold", `Weather place <strong>${where(la, lo)}</strong>`, `<label
 (places?.err ? `<p class="note">${places.err}</p>` : "") + (places?.list?.length ? group("Towns found", places.list.map((p, i) => key("place" + i, "place",
 `<b>${esc(p.name)}</b><small>${esc([p.admin1, p.country].filter(Boolean).join(", "))} · ${where(p.latitude, p.longitude)}</small>`, `data-n="${i}"`)).join(""), "matches") : "") +
 `<h3>Or type the numbers</h3><div class="testInputs">${input("lat", "Latitude", la, range(LAT))}${input("lon", "Longitude", lo, range(LON))}</div>${key("placeReview", "placeReview", "Review place")}
-<p class="note">Parker asks open-meteo.com for the weather at this place, rounded to about 1 km. 0 and 0 means no place.</p>`);
+${key("clearPlace", "clearPlace", "Clear location")}
+<p class="note">Unlock the workshop to save or clear a place. A town centre is enough. Open-Meteo gets the town you look up and the saved coordinates for forecasts. Anyone on this network can see the saved place. Zero and zero means no place.</p>`);
 }
 function tzPlace() {
 if (!has(TZ)) return "";
@@ -817,6 +821,15 @@ for (const id of ["lat", "lon"]) if ($(id)) delete $(id).dataset.dirty;
 places = null; note("Weather place saved."); paint(true);
 }
 
+async function clearPlace() {
+const received = [LAT, LON].map(id => num(id) === 0 || waitFor(id, j => +j.value === 0));
+if (!(await press(CLEAR))) return;
+if (!(await Promise.all(received)).every(Boolean)) { note("Location change unconfirmed. Check the saved numbers."); return; }
+places = null;
+for (const id of ["lat", "lon", "town"]) if ($(id)) delete $(id).dataset.dirty;
+note("Location cleared."); paint(true);
+}
+
 function paint(force) {
 const live = link === "live";
 D.body.dataset.page = page;
@@ -840,7 +853,6 @@ lastHtml = html; lastDrive = drive;
 swatches = [...D.querySelectorAll(".sw")].map(e => [e, [...e.children], e.dataset]);
 opened.forEach(id => { if ($(id)) $(id).open = true; });
 if (openWx && $("wxFold")) { $("wxFold").open = true; $("wxFold").scrollIntoView(); openWx = false; }
-showLog();
 if (live) drafts.forEach(([id, v, d]) => { if (d && $(id)) { $(id).value = v; $(id).dataset.dirty = d; } });
 eyeFrame = "";
 if (focus && D.activeElement === D.body && $(focus)) $(focus).focus({ preventScroll: true });
@@ -977,7 +989,7 @@ $("show").textContent = running ? "Stop show" : "Start music show";
 }
 if ($("speaker")) $("speaker").textContent = has(PLAYING) ? (isOn(PLAYING) ? "Playing" : "Quiet") : soundSent ? soundSent + " sent" : "Pick a sound to play.";
 if ($("level")) {
-const lv = num(E.level), pk = num(E.peak);
+const lv = hearing() ? num(E.level) : null, pk = hearing() ? num(E.peak) : null;
 $("level").textContent = fmt(lv == null ? null : M.round(lv), "dB"); $("peak").textContent = fmt(pk == null ? null : M.round(pk), "dB");
 $("levelBar").style.width = (lv == null ? 0 : M.max(0, M.min(100, (lv + 60) / 60 * 100))) + "%";
 $("peakMark").style.left = (pk == null ? 0 : M.max(0, M.min(99, (pk + 60) / 60 * 100))) + "%";
@@ -1013,7 +1025,16 @@ try { ok = await T.post(u); } catch (e) { ok = false; }
 if (!ok && link === "live") note("Parker did not take that. Try again.");
 return ok;
 }
-function note(m) { $("message").textContent = m; }
+let refusalTimer;
+function note(m) {
+const el = $("message");
+el.textContent = m;
+clearTimeout(refusalTimer);
+// The motor controls can be several screens away from the lock instructions.
+const blocked = m === LOCKED || m === MIC_OFF;
+el.classList.toggle("refusal", blocked);
+if (blocked) refusalTimer = setTimeout(() => el.classList.remove("refusal"), 7000);
+}
 function setBusy(k, until) {
 clearTimeout(busy[k]?.t);
 busy[k] = { until, t: setTimeout(() => { delete busy[k]; sync(); }, 4000) };
@@ -1032,7 +1053,7 @@ let conn = null, openedAt = 0, lastMsg = 0, retry = 0, retryTimer = 0, renderTim
 function render() { clearTimeout(renderTimer); renderTimer = setTimeout(() => paint(), 40); }
 function onMessage(kind, data) {
 if (kind !== "asked") lastMsg = Date.now(); else kind = "state";     // a direct answer is no proof that the event stream lives
-if (kind === "log") addLog(String(data));
+
 if (kind !== "state") { checkLive(); return; }
 let j;
 try { j = JSON.parse(data); } catch (e) { try { j = JSON.parse(data.replace(/\bNaN\b/g, "null")); } catch (e2) { return; } }
@@ -1041,6 +1062,8 @@ const old = S.get(j.id);
 S.set(j.id, old ? Object.assign({}, old, j) : j);
 settle(j.id);
 if (j.id === UP) upAt = Date.now();
+if (j.id === OPEN && !unlocked() && old?.value) { dismiss(); note(LOCKED); }
+if (j.id === MICSW && micOff()) measuring = 0;
 if (j.id === AST) kidsSaw();
 if (j.id === DELAY && old) measuring = 0;
 if (j.id === ESTATE) {
@@ -1118,7 +1141,7 @@ $("guardBody").innerHTML = content;
 $("guardKeys").innerHTML = actions + key("cancel", "cancel", "Cancel");
 if (!$("guard").open) $("guard").showModal();
 }
-const motorName = i => i < 7 ? "Five doors" : "Star gate";
+const motorName = i => i < 7 || i === 11 ? "Five doors" : "Star gate";
 function saved(i) { const m = MOTORS[i]; return m[2] === E.rest ? isOn(m[2]) : parseFloat(get(m[2]).value); }
 const shownValue = (i, v) => typeof v === "boolean" ? (v ? "On" : "Off") : fmt(v, MOTORS[i][3]);
 function editSetting(i) {
@@ -1143,7 +1166,7 @@ if (edit.newValue === v) { $("guardHint").textContent = "Choose a new value to r
 edit.step = "review";
 dialog("Review motor change", `<p>${motorName(i)} motor</p><h3>${m[0]}</h3><p>${m[1]}</p>
 <div class="compare"><span>Saved<b>${shownValue(i, v)}</b></span><span>Proposed<b>${shownValue(i, edit.newValue)}</b></span></div>
-<p>Keep the ${i < 7 ? "five doors" : "star gate"} clear.</p>`, key("apply", "apply", "Apply change"));
+<p>Keep the ${i < 7 || i === 11 ? "five doors" : "star gate"} clear.</p>`, key("apply", "apply", "Apply change"));
 $("guardHint").textContent = ""; $("cancel").focus();
 }
 async function applySetting() {
@@ -1180,7 +1203,8 @@ const okEvent = waitFor(id, j => same(j.value, v, range(id).step));
 if (!(await send(url(id, "set", { value: v })))) return;
 if (!(await okEvent)) { if (link === "live") note("Parker did not confirm the test settings. Door test not started."); return; }
 }
-if (await press("Test: run doors cycles")) { test = { total: count }; note("Door test started."); }
+if (!unlocked()) { note(LOCKED); return; }
+if (await press("Test: run doors cycles")) { test = { total: count }; note("Door test requested. Check the cycle count below."); }
 for (const id of ["count", "wait"]) if ($(id)) delete $(id).dataset.dirty;
 paint(true);
 }
@@ -1194,6 +1218,12 @@ const a = b.dataset.act, n = Number(b.dataset.n), v = b.dataset.v, now = Date.no
 if (a === "lostDemo") { fake.setDown(!fake.down); return; }
 if (link !== "live" || !a) return;
 if (a !== "binary") note("");
+if (a === "demoPads" && DEMO) { fake.pads(); return; }
+if ((a === "voice" && !isOn(VOICE) || a === "record" || a === "measure") && !hearing()) { note(micOff() ? MIC_OFF : micStatus()); return; }
+if (!unlocked() && (["setting", "review", "apply", "testReview", "run", "placeReview", "place", "applyPlace", "clearPlace"].includes(a) ||
+a === "micsw" && micOff() || a === "voice" && !isOn(VOICE) || a === "acceptPack" && !isOn(PACK))) {
+dismiss(); note(LOCKED); return;
+}
 const s = strip(zone), fxOk = s && s.effects.length > 0;
 switch (a) {
 case "five": setBusy("five", E.doors); press(fiveOpen() ? "Close doors 1 to 5" : "Open doors 1 to 5"); break;
@@ -1236,9 +1266,11 @@ case "quiet": songMine = false; soundSent = ""; press("Test: stop sound"); break
 case "mood": send(url(E.eyes, "set", { option: v })); break;
 case "voice": send(url(VOICE, isOn(VOICE) ? "turn_off" : "turn_on")); break;
 case "micsw": send(url(MICSW, isOn(MICSW) ? "turn_off" : "turn_on")); break;
+case "micRetry": send(url(MICSW, "turn_off")); break;
+case "acceptPack": send(url(PACK, isOn(PACK) ? "turn_off" : "turn_on")); break;
+case "clearPlace": clearPlace(); return;
 case "lshow": send(url(LSHOW, isOn(LSHOW) ? "turn_off" : "turn_on")); break;
 case "measure": measuring = now; press(MEASURE); setTimeout(() => { if (measuring === now) { measuring = 0; paint(); } }, 12000); break;
-case "hold": if (held) held = null; else { held = { lines: logs.slice(), n: logN }; logTop = $("log").scrollTop; } break;
 case "assign": send(url(E.left, isOn(E.left) ? "turn_off" : "turn_on")); break;
 case "setting": $("guardHint").textContent = ""; editSetting(n); return;
 case "binary": if (edit?.kind === "motor" && edit.step === "edit") {
@@ -1297,23 +1329,33 @@ render();
 D.addEventListener("pointerup", () => { if (dragging) setTimeout(() => { dragging = false; render(); }, 600); });
 $("guard").addEventListener("close", closeGuard);
 D.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "town") lookUp(); });
-D.addEventListener("toggle", e => { if (e.target.id === "logFold") showLog(); }, true);
-D.addEventListener("scroll", e => { if (e.target.id === "log") logTop = e.target.scrollTop; }, true);
 
 // ---- transport: the real garage, or the demo's fake one
+let controlKey;
 const T = DEMO ? demoTransport() : {
 open(h) {
+controlKey = null;
 const es = new EventSource("/events");
 es.onopen = h.open; es.onerror = h.error;
-for (const k of ["ping", "state", "log"]) es.addEventListener(k, e => h.msg(k, e.data));
+for (const k of ["ping", "state"]) es.addEventListener(k, e => h.msg(k, e.data));
 // A message on this stream can get lost (the doors open and the page never hears it, so it goes on offering
-// "Open" and cannot close them). The doors and the gate are therefore also asked for directly: every 5 s, and
+// "Open" and cannot close them). The door, workshop and microphone states are also read directly: every 5 s, and
 // shortly after every command.
-const ask = () => { for (const id of [E.doors, E.gate]) fetch(url(id, "").replace(/\/$/, "")).then(r => r.ok ? r.text() : "").then(t => { if (t && t[0] === "{") h.msg("asked", t); }).catch(() => {}); };
+const ask = () => { for (const id of [E.doors, E.gate, OPEN, MICSW, RUNNING, SAVEFAIL]) fetch(url(id, "").replace(/\/$/, "")).then(r => r.ok ? r.text() : "").then(t => { if (t && t[0] === "{") h.msg("asked", t); }).catch(() => {}); };
 const iv = setInterval(ask, 5000); T.ask = ask;
 return { close: () => { es.close(); clearInterval(iv); T.ask = null; } };
 },
-post: u => fetch(u, { method: "POST" }).then(r => { for (const ms of [900, 3800]) setTimeout(() => T.ask && T.ask(), ms); return r.ok; })
+async post(u) {
+// One token per boot. Share the request when a button changes all four strips at once.
+if (!controlKey) controlKey = fetch("/control-key", { cache: "no-store" }).then(r => r.ok ? r.text() : "");
+let token;
+try { token = await controlKey; } catch { controlKey = null; return false; }
+if (!/^[0-9a-f]{32}$/i.test(token)) { controlKey = null; return false; }
+const r = await fetch(u, { method: "POST", headers: { "X-Garage": token } });
+if (r.status === 403) controlKey = null;
+for (const ms of [900, 3800]) setTimeout(() => T.ask && T.ask(), ms);
+return r.ok;
+}
 };
 
 function demoTransport() {
@@ -1326,15 +1368,15 @@ const lt = (id, on, br, rgb, effect, effects) => ents[id] = Object.assign({ id, 
 effects ? { effect, effects: ["None", ...effects] } : {});
 const later = (ms, f) => timers.push(setTimeout(f, ms)), ON = { value: "ON", state: "ON" }, OFF = { value: "OFF", state: "OFF" };
 sw(E.doors, false); sw(E.gate, true); sw(E.left, true); sw(E.rest, true); sw(SHOW, false); sw(PLAYING, false);
-sw(E.listen, true); sw(E.padD, false); sw(E.padG, false);
+sw(OPEN, false); sw(PACK, false); sw(MICSW, false); sw(RUNNING, false); sw(E.listen, false); sw(E.padD, false); sw(E.padG, false);
 const fxNames = Object.keys(FX).slice(1), all = [...fxNames, TOGETHER];
 lt(STRIPS[0], false, 255, [255, 255, 255], "None", all); lt(STRIPS[1], true, 255, PURPLE, "None", all);
 lt(STRIPS[2], true, 204, [255, 255, 255], "Rainbow", all); lt(STRIPS[3], true, 204, [255, 170, 80], "None", all);
 ents[SCENE] = { id: SCENE, value: "Off", option: "Off,Round and round,Rainbow river,Ping pong,Fill up,One by one,Up and down,Police,Fireworks,Heartbeat,Ocean,Fire,Sunrise,Disco,Sparkle,Race start,Music meter,Shuffle".split(",") };
 ents[TRACK] = { id: TRACK, value: "Rossini: William Tell", option: "Rossini: William Tell|The wheels on the bus|Old MacDonald had a farm|Twinkle, twinkle, little star|Jingle bells|We wish you a merry Christmas|Deck the halls|Silent night|O Tannenbaum".split("|") };
 nm(E.vol, 70, 0, 100, 5); nm(E.bayB, 100, 5, 100, 5); nm(E.speed, 100, 10, 400, 10); nm(E.count, 10, 1, 200, 1); nm(E.wait, 1.5, .5, 20, .5);
-[[70, -100, 100, 1], [-70, -100, 100, 1], [1, 1, 10, 1], [300, 0, 1500, 50], [0, 0, 6, .1], [400, 100, 3000, 50], [2, 0, 10, 1],
-[80, -100, 100, 1], [-80, -100, 100, 1], [.5, 0, 3, .1]].forEach((a, i) => nm(MOTORS[i][2], ...a)); nm(MOTORS[11][2], .6, 0, 6, .1);
+[[70, 10, 70, 1], [-70, -72, -10, 1], [1, 1, 10, 1], [300, 0, 1500, 50], [0, 0, 6, .1], [400, 100, 3000, 50], [2, 0, 10, 1],
+[80, 10, 80, 1], [-80, -80, -10, 1], [.5, 0, 3, .1]].forEach((a, i) => nm(MOTORS[i][2], ...a)); nm(MOTORS[11][2], .6, 0, 6, .1);
 ents[E.eyes] = { id: E.eyes, value: "Auto", state: "Auto", option: ["Auto", "Demo (all of them)", "Look around", "Happy", "Wink", "Surprised", "Love", "Angry", "Sad", "Sleepy", "Cross-eyed", "Dizzy"] };
 ents[E.opening] = { id: E.opening, value: "Door colours", state: "Door colours", option: fxNames };
 ents[E.level] = { id: E.level, value: -50, state: "-50.0 dB" }; ents[E.peak] = { id: E.peak, value: -41, state: "-41.0 dB" };
@@ -1398,6 +1440,7 @@ const endGame = () => { game("none"); tx(AST, "idle"); tx(LSTAGE, "off"); tx(DST
 const playV = v => { game("engine"); lastV = v; tx(ESTATE, "playing"); gl(2600 * [1, 1.33, .74][v], () => { tx(ESTATE, "saved"); gl(45000, () => tx(GAME, "none")); }); };
 const warn = () => { tx(LSTAGE, "warning"); gl(4000, () => tx(LSTAGE, "waiting")); };
 Object.assign(buttons, {
+[CLEAR]: () => { tx(LAT, 0); tx(LON, 0); tx(WNOW, "no place set"); tx(WUPD, "never"); tzNow(); },
 "Engine: record": () => { game("engine"); tx(ESTATE, "get ready"); gl(1600, () => { tx(ESTATE, "listening"); let t = 0;
 loud = setInterval(() => { t += 200; set(ELOUD, { value: t > 2800 ? 0 : M.round(20 + 75 * M.random() * M.abs(M.sin(t / 300))) });
 if (t >= 3300) { clearInterval(loud); tx(ESTATE, "saving"); gl(500, () => { take = 1; tx(ESTATE, "saved"); playV(0); }); } }, 200); }); },
@@ -1426,6 +1469,7 @@ set(E.level, { value: +lv.toFixed(1), state: lv.toFixed(1) + " dB" }); set(E.pea
 }, 500);
 fake = {
 down: false,
+pads() { sw(OPEN, !ents[OPEN].value); if (!ents[OPEN].value) sw(PACK, false); },
 setDown(d) {
 fake.down = d;
 if (d) { for (const s of [...subs]) s(null); }
@@ -1452,7 +1496,10 @@ if (fake.down) return Promise.resolve(false);
 const [path, q] = u.split("?"), [, dom, rawName, action] = path.split("/"), name = decodeURIComponent(rawName), id = dom + "/" + name;
 const p = Object.fromEntries(new URLSearchParams(q || ""));
 if (dom === "button") buttons[name]?.();
-else if (dom === "switch") { if (id === E.doors) doors(action === "turn_on"); else if (id === E.gate) gate(action === "turn_on"); else sw(id, action === "turn_on"); }
+else if (dom === "switch") { if (id === E.doors) doors(action === "turn_on"); else if (id === E.gate) gate(action === "turn_on"); else {
+sw(id, action === "turn_on");
+if (id === MICSW) { sw(RUNNING, ents[id].value); if (!ents[id].value && /ready|listen|saving/.test(ents[ESTATE].value)) endGame(); }
+} }
 else if (dom === "number") {
 set(id, { value: String(+p.value), state: String(+p.value) });
 if (id === LAT || id === LON) { tx(WNOW, "asking"); tzNow(); later(1200, () => { tx(WNOW, "rain, 4 C (today 1 to 6), night"); tx(WUPD, hm()); tzNow(); }); }

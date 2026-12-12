@@ -1,14 +1,41 @@
 # Using Parker
 
-The [user guide](user_guide.pdf) goes through first start, every tab of the control page and the common problems,
-with pictures. The [wiring guide](wiring_guide.pdf) builds the electronics one wire per step. This page is the short
-version for people who build the firmware.
+The [user guide](user_guide.pdf) shows the controls and the [wiring guide](wiring_guide.pdf) shows each
+connection. Both PDFs predate the workshop lock. Use the instructions here for setup, microphone, motor
+limits, weather and updates. The live log has gone from the page.
+
+## First setup
+
+At the Wi-Fi check in wiring step 3, open a USB serial monitor on the left socket at 115200 baud.
+After about 90 seconds without Wi-Fi, the log shows **Parker** and its own 12-character password.
+If the eyes are already connected, you can read both there too. Keep the log private.
+Use that password to join from a phone. Choose your home Wi-Fi and enter its password on the setup page.
+If it doesn't open, try `http://192.168.4.1/`. The same setup network returns if your Wi-Fi goes away.
+
+Reinstalling normally keeps Wi-Fi, the setup password, the weather place and the microphone choice.
+When passing Parker on, select **Erase everything first** in the [Parker installer](https://o-pen.net/parker/install/)
+and install the public build. Let the new owner set up Wi-Fi.
 
 ## The two touch pads
 
-- **Tap the triangle pad:** the five doors open as a wave, and close again.
-- **Tap the star pad:** the star gate lifts or comes down.
-- **Hold either pad for 3 seconds:** everything opens. If anything is open, everything closes.
+- **Tap the triangle pad** to open or close the five doors as a wave.
+- **Tap the star pad** to lift or lower the star gate.
+- **Hold either pad for 3 seconds** to open everything. If anything is open, everything closes.
+- **Hold both pads together for 5 seconds** to unlock the workshop without moving the doors.
+
+## The workshop
+
+An open padlock and **OPEN** on the eyes mean the workshop is unlocked. It locks after 10 minutes or a restart.
+While unlocked, anyone on your home Wi-Fi can send songs, enable the microphone, change the weather place,
+tune the motors or run the door test. You can always stop the test. [Firmware updates over Wi-Fi](../tools/README.md#updates-over-wi-fi)
+also require the 8-character code under **OPEN**. It appears in the USB serial log too. Each unlock gives a
+new code. In safe mode use USB for recovery.
+
+Follow the ranges on the page. The five doors take 10 to 70 closed and -72 to -10 open. The star gate takes
+10 to 80 shut and -80 to -10 open. Check the travel on your own garage and keep fingers clear of moving parts.
+
+Use a network you trust. Anyone on it can play and read the settings. Someone at the garage can unlock it
+or put another program on over USB.
 
 ## The control page
 
@@ -49,8 +76,11 @@ The clock shows the hours on the left screen and the minutes on the right, with 
 across when the minute turns and puts on a short act on the hour. The weather shows a pigeon on the roof in today's
 weather, with the temperature. Both are picked on the Sound tab, under what the eyes show.
 
-**Weather.** The weather needs a place: type it on the Workshop tab (latitude and longitude). With 0 and 0 nothing is
-asked. Parker then asks open-meteo.com over HTTPS every 20 minutes, with the place rounded to two decimals.
+For weather, unlock the workshop and pick **Weather place** on the Workshop tab. Try a town centre.
+**Look up** sends the town to Open-Meteo. The page shows the saved coordinates to anyone on your Wi-Fi.
+Parker sends them rounded to two decimals over HTTPS to Open-Meteo about every 20 minutes. The service
+also sees your internet address. **Clear location** restores the two zeros and stops new weather requests.
+A new board starts with no location.
 
 **Clock.** The time comes from the internet's time servers. The time zone is set on the Workshop tab. "From the
 weather place" is the default: each weather reply sets the clock for that place, so summer time follows by itself.
@@ -95,11 +125,15 @@ restart at power-up, over and over, until ESPHome puts it in safe mode.
 
 ## Microphone and privacy
 
-The switch "Microphone" turns off everything that uses the microphone: the loudness meter, the engine recording, the
-sound delay measurement and, if built in, the voice commands. The microphone stays powered. Recordings for "Borrow my
-engine" stay in memory and are gone after a restart. Nothing the microphone hears leaves the board unless you turn on
-the test stream below. The control page has no password: keep Parker on a home network you trust (see the main
-README).
+A new Parker starts with the microphone **off** so you decide when it first listens. To try the microphone
+in wiring step 23, or play **Borrow my engine**, unlock the workshop at the garage and switch **Microphone**
+on under **Sound**. A dot on the eyes shows when the driver runs. The page can show a sound level.
+Recordings stay in memory on the board and disappear at restart.
+
+Anyone with the page can turn the microphone off at any time. Off stops the driver, including the meter,
+recording, sound delay check and any voice commands. The microphone stays powered. Parker remembers your
+choice through restarts, updates and power cuts. If the setting fails to save, choose **Save microphone off
+again** before unplugging. An old setting can return on restart if the board cannot store the new one.
 
 ## Experimental
 
@@ -107,13 +141,11 @@ README).
   the board, with no internet, for "open doors", "close doors", "open star" and "close star". To try it, uncomment
   the `packages:` lines in `parker.yaml` and put four word models in a folder `voice_models/` next to it
   (`open_doors`, `close_doors`, `open_star`, `close_star`, each a `.json` and a `.tflite`, trained with ESPHome's
-  microWakeWord). No models are included. The listener has crashed the board; the cause is not known.
-- **Microphone test stream.** `include/audio_tap.h` streams the raw microphone samples on TCP port 7777, only while
-  the switch "Setup: microphone test stream" is on. It is off at every start.
+  microWakeWord). No models are included. Unlock at the garage and turn on the microphone and voice commands.
+  The listener has crashed the board. The cause is unknown.
 
 ## State of this build
 
-One Parker has been built so far, and it ran an earlier build of this program. This build compiles and passes the
-tests on the computer, but it has not been installed on the hardware yet, and the William Tell screens have not been
-watched on real screens. Treat the first install as a test: watch the start-up light, the doors and the gate, and
-the eyes.
+**Not yet installed on hardware.** One Parker ran an earlier build. Check the start-up light, doors, gate
+and eyes, including the William Tell screens. Also check the setup password, workshop lock, update code
+and microphone switch on the real garage.

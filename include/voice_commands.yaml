@@ -6,6 +6,19 @@
 # switched on. The word listener (ESPHome micro_wake_word) has crashed the board; the cause is
 # not known. Needs four word models in voice_models/: open_doors, close_doors, open_star, close_star (.json + .tflite).
 
+esphome:
+  on_boot:
+    # The word task can finish starting after a stop request. A passive source cannot take an I2S listener.
+    - priority: 900
+      then:
+        - lambda: |-
+            static microphone::MicrophoneSource words(id(garage_mic), 16, 4, true);
+            words.add_channel(0);
+            id(mww).set_microphone_source(&words);
+            id(mic_switch).add_on_state_callback([](bool on) {
+              if (!on && id(mww).is_running()) id(mww).stop();
+            });
+
 globals:
   - { id: voice_count, type: int, restore_value: no, initial_value: "0" }
 
@@ -15,11 +28,17 @@ switch:
     name: "Voice commands"
     icon: "mdi:microphone-message"
     web_server: { sorting_group_id: sg_garage, sorting_weight: 40 }
-    optimistic: true
     # OFF unless switched on. The board has crashed inside the word listener (ESPHome
     # micro_wake_word / TensorFlow Lite: an abort in the variable store, and a jump into garbage in Invoke during a
     # show). Not fixed, cause not proven: see docs/README.md, "Experimental".
     restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: |-
+          // The first write is the saved preference during switch setup, before Wi-Fi.
+          if (!id(voice_on).has_state() || (workshop::unlocked() && id(mic_switch).state))
+            id(voice_on).publish_state(true);
+    turn_off_action:
+      - lambda: 'id(voice_on).publish_state(false);'
 
 text_sensor:
   - platform: template
@@ -56,6 +75,7 @@ micro_wake_word:
     - model: voice_models/close_star.json
   on_wake_word_detected:
     - lambda: |-
+        if (!id(mic_switch).state) return;
         ESP_LOGI("parker", "WORD HEARD: %s", wake_word.c_str());
         if (!id(voice_on).state || shows::running() || id(music_show).is_running() || games::active() || millis() - games::st().ended_ms < 1500) return;
         // the garage's own sound (a game's words, an animal) is never taken for a command: nothing heard
@@ -95,5 +115,5 @@ interval:
                                 id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
           if (heavy || sounding) id(voice_deaf_ms) = now ? now : 1;
           if (heavy) quiet_since = now;
-          if (heavy || !id(voice_on).state || !id(mic_on)) { if (id(mww).is_running()) id(mww).stop(); return; }
+          if (heavy || !id(voice_on).state || !id(mic_switch).state || !id(garage_mic).is_running()) { if (id(mww).is_running()) id(mww).stop(); return; }
           if (!id(mww).is_running() && now - quiet_since >= 1000 && now > 6000) id(mww).start();

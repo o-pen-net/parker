@@ -38,37 +38,62 @@ The [wiring guide](docs/wiring_guide.pdf) shows every connection, one wire per s
 
 ## Installing
 
-> **Not yet installed on hardware.** This build compiles and passes its tests on a computer, but it has not been
-> installed on a Parker yet. Treat the first install as a test: watch the start-up light, the doors and the gate, and
-> the eyes. See [docs/](docs/README.md#state-of-this-build).
+> **Not yet installed on hardware.** The new microphone switch, setup password, workshop lock and update code
+> still need tests on a real Parker. See [docs/](docs/README.md#state-of-this-build).
 
-Download `parker-<version>.bin` from the [latest release](../../releases/latest), open the
-[Espressif web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge, plug the board's left USB-C
-socket into your computer and click **Connect**. Set the address to **0x0**, choose the file and click **Program**.
+Download `parker-1.0.0.bin` from the [first release, v1.0.0](https://github.com/o-pen-net/parker/releases/tag/v1.0.0).
+It holds the program and the songs. Check its SHA-256 against the release notes before installing. To build
+it yourself, see [tools/](tools/README.md).
+
+Open the [Espressif web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge, plug the board's left
+USB-C socket into your computer and click **Connect**. Set the address to **0x0**, choose the file and click **Program**.
 If it won't connect, hold BOOT, tap RESET, let go of BOOT and try again.
 
-That one file holds the program and the songs. There is no release yet: until the first one, build the file yourself
-with `build.sh`, see [tools/](tools/README.md).
+A normal reinstall keeps settings, including Wi-Fi, the setup password, the weather place and the microphone
+switch. An older development build may need Wi-Fi setup once on upgrade.
+
+**Giving Parker to someone else?** Choose **Erase everything first** in the
+[Parker installer](https://o-pen.net/parker/install/) and install the public release. Leave setup to the new owner.
 
 ## First start
 
-1. Plug in the power. The doors and the star gate close and a light runs along the bays.
-2. Parker doesn't know your Wi-Fi yet, so after about a minute and a half it opens its own: **Parker**. Join it
-   with your phone. A page opens where you pick your home Wi-Fi (2.4 GHz) and type its password.
-3. Parker restarts and joins your Wi-Fi.
+1. Plug in the board. On a complete garage the doors and star gate close and the bays light up. On a bare board,
+   open a USB serial monitor on the left socket at 115200 baud. Keep the log private.
+2. If Parker can't join your Wi-Fi, after about 90 seconds the eyes and the USB serial log show **Parker** and
+   a 12-character password made just for this garage. Join that network on your phone with that password.
+3. On the page that opens, choose your home Wi-Fi (2.4 GHz) and enter its password. Try `http://192.168.4.1/`
+   if the page doesn't open. Then rejoin your home Wi-Fi.
 
-Its page is then at **http://parker.local/**: doors, lights, music shows, games, the eyes, and a page for small hands
-at `http://parker.local/#kids`. Type your town on the Workshop tab and Parker knows your weather and your time zone.
-The [user guide](docs/user_guide.pdf) goes through all of it.
+Open **http://parker.local/** for the controls or `http://parker.local/#kids` for the page for small hands.
+If the name fails, use the board's IP address. Parker refuses router names such as `parker.lan`.
+See [Using Parker](docs/README.md) for what changed since the [illustrated guide](docs/user_guide.pdf).
 
-## Keep it on a network you trust
+## The workshop and the microphone
 
-Parker is made for a home network you trust. Its control page and its updates over Wi-Fi have no password: anyone on
-the same network can open the page, move the doors and the gate, change settings, send a new program or song pack,
-and switch on the microphone test stream (the raw microphone sound on TCP port 7777; it is off at every start). While
-Parker cannot reach your Wi-Fi it opens its own open network, **Parker**, and anyone nearby can join it. Keep Parker on
-your own home Wi-Fi, not on a shared or guest network. An update password is described in [tools/](tools/README.md);
-it does not protect the control page.
+**Hold both pads together for 5 seconds** to unlock the workshop. Look for an open padlock and **OPEN** on the
+eyes. The workshop locks again after 10 minutes or on restart. Unlock it to send a program or song pack over
+Wi-Fi, tune the motors, run the door test, set or clear the weather place, or turn the microphone on.
+
+The microphone starts **off** on a new garage so you choose when Parker first listens. For **Borrow my engine**,
+unlock at the garage and turn **Microphone** on under **Sound**. A dot on the eyes shows when it runs. Anyone
+with the page can switch it off at any time. Off stops the microphone driver. The part stays powered. Parker
+remembers your choice through power cuts and updates. Microphone audio stays on the board. While the
+microphone is on, anyone on your network can see the sound level.
+
+Use a home network you trust. Anyone on it can play, including moving the doors. While unlocked,
+**everyone on that network** can change protected settings and send songs. Firmware updates also need
+the current update code. Someone at the garage can hold the pads or replace the program over USB.
+
+## Updates over Wi-Fi
+
+Download `parker-1.0.0-update.bin` and check its SHA-256 against the release. Hold both pads for 5 seconds.
+Each unlock gives you a new 8-character code under **OPEN** on the eyes and in the USB serial log.
+It expires when the workshop locks. Replace `CODE` below with that code. Run this in the download folder
+with ESPHome 2026.11.0, or see [the Docker instructions](tools/README.md#updates-over-wi-fi).
+
+    esphome upload --device parker.local --file parker-1.0.0-update.bin --ota-password CODE
+
+Leave Parker powered for at least a minute after the update.
 
 ## More
 
@@ -82,5 +107,5 @@ it does not protect the control page.
 
 ## Licence
 
-MIT for the code, the control page and the pictures, see [LICENSE](LICENSE). The sounds and tunes come from
-elsewhere, and ESPHome, which Parker is built on, has its own licence: see [THIRD_PARTY.md](THIRD_PARTY.md).
+Parker's own code, control page and pictures are [MIT](LICENSE). The firmware file as a whole is [GPL 3](COPYING)
+because it includes ESPHome. See [THIRD_PARTY.md](THIRD_PARTY.md) for the corresponding source and sound credits.

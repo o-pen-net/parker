@@ -1,8 +1,6 @@
-// PC test of the pack upload in sound_pack.h, end to end: the real receiving code runs here as a thread on a made-up
-// flash area (stubs/esp_partition.h keeps flash's rules), and the real tools/send_pack.py sends the real pack to
-// it over the network. Checked: a good upload ends with exactly the pack in the area and the index written last; an
-// upload that breaks off leaves a garage with no songs (never half a pack that passes the check); refusals change
-// nothing; a flash fault at any step never leaves a pack that passes the check with wrong contents.
+// End to end, offline. Run the same receiving code and tools/send_pack.py over two anonymous pipes.
+// A good upload writes the index last. A refusal, interrupted transfer, checksum or memory error must preserve the
+// old pack byte for byte. A fault during the final flash write must never offer damaged songs to the player.
 //   g++ -std=gnu++17 -O1 -Itests/stubs -DSTUB_REAL_TASKS -o test_pack_upload tests/test_pack_upload.cpp -lcrypto -lpthread
 // Run it from the top folder (it starts tools/send_pack.py): ./test_pack_upload <a pack> <a second pack with fewer songs>
 #include <cassert>
@@ -11,6 +9,11 @@
 #include <string>
 #include <vector>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <csignal>
+#include <atomic>
+#include <thread>
+#define STUB_PIPES
 #include "../include/sound_pack.h"
 #define CHECK(c) do { if (!(c)) { printf("FAILED line %d: %s\n", __LINE__, #c); _exit(1); } } while (0)
 static const uint32_t AREA = 0x880000;
@@ -18,24 +21,43 @@ static std::vector<uint8_t> load(const std::string &path) {
   std::vector<uint8_t> d; FILE *f = fopen(path.c_str(), "rb"); CHECK(f);
   fseek(f, 0, SEEK_END); d.resize(ftell(f)); fseek(f, 0, SEEK_SET); CHECK(fread(d.data(), 1, d.size(), f) == d.size()); fclose(f); return d;
 }
-static int send_pack(const std::string &pack_file, const std::string &extra = "") {
-  const std::string cmd = "python3 tools/send_pack.py 127.0.0.1 " + pack_file + " --port 7778 " + extra + " > /dev/shm/send_pack_test.log 2>&1";
-  const int r = system(cmd.c_str());
-  return WEXITSTATUS(r);
-}
-// the made-up main loop: polls like parker.yaml does; `playing` and `moving` as the test sets them
-static bool playing = false, moving = false; static int grants = 0; static uint32_t fake_now = 1000;
-static bool loop_once() { fake_now += 20; const uint8_t r = pack::poll(fake_now, playing, moving); if (r == pack::GRANTED) grants++; return r == pack::ENDED; }
-static void settle() { for (int i = 0; i < 400; i++) { usleep(5000); if (loop_once()) return; } }
-#include <atomic>
-#include <thread>
-static std::atomic<bool> looping{false};
-static int send_with_loop(const std::string &f, const std::string &extra = "") {       // the sender runs while the main loop keeps polling
-  looping = true; bool ended = false; std::thread th([&] { while (looping) { usleep(5000); if (loop_once()) ended = true; } });
-  const int r = send_pack(f, extra); usleep(300000); looping = false; th.join(); if (!ended) settle(); return r;
+// The main loop polls as on the board, but no TCP server is needed.
+static bool playing = false, moving = false;
+static int grants = 0;
+static void loop_once() { if (pack::poll(playing, moving) == pack::GRANTED) grants++; }
+static int send_with_loop(const char *file, const char *cut = "0") {
+  int request[2], reply[2];
+  CHECK(pipe(request) == 0 && pipe(reply) == 0);
+  const pid_t child = fork();
+  CHECK(child >= 0);
+  if (!child) {
+    close(request[0]);
+    close(reply[1]);
+    CHECK(dup2(reply[0], STDIN_FILENO) >= 0 && dup2(request[1], STDOUT_FILENO) >= 0);
+    close(request[1]);
+    close(reply[0]);
+    execlp("python3", "python3", "-B", "tests/send_pack_local.py", "test", file,
+           "--cut-after", cut, (char *) nullptr);
+    _exit(127);
+  }
+  close(request[1]);
+  close(reply[0]);
+  reply_pipe = reply[1];
+  std::atomic<bool> looping{true};
+  std::thread poller([&] { while (looping) { usleep(5000); loop_once(); } });
+  pack::receive(request[0]);
+  close(request[0]);
+  close(reply[1]);
+  looping = false;
+  poller.join();
+  loop_once();
+  int status;
+  CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status));
+  return WEXITSTATUS(status);
 }
 int main(int argc, char **argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
+  signal(SIGPIPE, SIG_IGN);
   CHECK(argc == 3);
   const std::vector<uint8_t> first = load(argv[1]), pub = load(argv[2]);
   const int n_songs = first.size() >= 8 ? (first[6] | first[7] << 8) : 0;   // the song count in the first pack's index
@@ -51,10 +73,18 @@ int main(int argc, char **argv) {
   CHECK(gone != nullptr);
   fake().part.size = AREA; fake().mem.assign(AREA, 0xFF);
   pack::begin(); CHECK(!pack::st().valid);                      // an empty area: no songs, and it says so
-  settle();                                                     // starts the worker; it checks the (empty) area first
+  auto &s = pack::st();
+  s.task_started = true;
+  s.check_ok = pack::verify_area(); s.checked = true; s.reload = true;
+  loop_once();
   printf("empty area: \"%s\"\n", pack::text());
   CHECK(!pack::st().valid && pack::file(e0.key) == nullptr);
 
+  printf("a stale accept switch is harmless when the workshop is locked\n");
+  pack::st().accept = true;
+  CHECK(send_with_loop(argv[1]) == 1 && fake().erases == 0 && fake().writes == 0 && grants == 0);
+  CHECK(!pack::st().accept && s.refuse && strstr(s.refuse_why, "workshop locked"));
+  workshop::open = true;
   printf("refused while the switch is off, and while something plays: nothing changes\n");
   CHECK(send_with_loop(argv[1]) == 1 && fake().erases == 0 && fake().writes == 0 && grants == 0);
   pack::st().accept = true; playing = true;
@@ -81,20 +111,48 @@ int main(int argc, char **argv) {
   CHECK(send_with_loop(argv[2]) == 0);
   CHECK(pack::st().valid && pack::count() == pi.count && memcmp(fake().mem.data(), pub.data(), pub.size()) == 0 && pack::file(gone) == nullptr);
 
-  printf("the transfer breaks off half way: no songs, never half a pack\n");
+  const auto saved = fake().mem;
+  const auto erases = fake().erases;
+  const auto writes = fake().writes;
+  auto unchanged = [&] {
+    CHECK(pack::st().valid && !pack::st().lock && !pack::st().accept);
+    CHECK(fake().mem == saved && fake().erases == erases && fake().writes == writes);
+    CHECK(pack::count() == pi.count && pack::file(gone) == nullptr);
+  };
+  printf("the transfer breaks off: old songs untouched\n");
   pack::st().accept = true;
-  CHECK(send_with_loop(argv[1], "--cut-after 3000000") == 2);
-  for (int i = 0; i < 4000 && pack::st().up != pack::U_FAILED; i++) { usleep(5000); loop_once(); }      // the garage notices within its 10 s
-  settle();
-  CHECK(!pack::st().valid && !pack::st().lock && pack::file(e0.key) == nullptr && pack::count() == 0);
-  { pack::Index ix; memcpy(&ix, fake().mem.data(), sizeof(ix)); CHECK(pack::check(ix, AREA) != nullptr); }
-  printf("  \"%s\"\n", pack::text());
-  printf("... and sending it again repairs it\n");
+  CHECK(send_with_loop(argv[1], "300000") == 2);
+  unchanged();
+
+  printf("too little free memory for the pack: old songs untouched\n");
+  pack::st().accept = true;
+  stub_block_limit = 3;
+  CHECK(send_with_loop(argv[1]) == 1);
+  stub_block_limit = -1;
+  unchanged();
+
+  printf("the checksum is wrong: old songs untouched\n");
+  pack::st().accept = true;
+  stub_after_sha = [](unsigned char *digest) { digest[0] ^= 1; };
+  CHECK(send_with_loop(argv[1]) == 1);
+  stub_after_sha = nullptr;
+  unchanged();
+
+  printf("the workshop locks just before writing: old songs untouched\n");
+  pack::st().accept = true;
+  stub_after_sha = [](unsigned char *) { workshop::open = false; };
+  CHECK(send_with_loop(argv[1]) == 1);
+  stub_after_sha = nullptr;
+  unchanged();
+  CHECK(!workshop::unlocked());
+
+  printf("a fresh unlock and another try\n");
+  workshop::open = true;
   pack::st().accept = true;
   CHECK(send_with_loop(argv[1]) == 0);
   CHECK(pack::st().valid && pack::count() == n_songs && memcmp(fake().mem.data(), first.data(), first.size()) == 0);
 
-  printf("the flash fails at every tenth step of an upload in turn: the area never passes the check with wrong contents\n");
+  printf("flash faults during a write: the area never passes the check with wrong contents\n");
   int failed_runs = 0;
   for (long k = 0; k < 2200; k += 97) {
     fake().ops = 0; fake().fail_after_ops = k;

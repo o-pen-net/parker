@@ -6,12 +6,12 @@
 #   tools/flash_usb.sh <port> program   the program only (songs and settings are not touched)
 #   tools/flash_usb.sh <port> songs     the song pack only
 # <port> is the serial port of the board's LEFT USB socket (for example /dev/ttyUSB0). Build first:
-#   docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 compile parker.yaml
+#   docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0@sha256:6351ae811202064bb3eb49dde982609b47acd523103a66d7b9c5c1431beea055 compile parker.yaml
 #   python3 tools/make_pack.py
 # The settings area (0xf90000) is not written, so settings survive. The program image contains your Wi-Fi password:
 # do not share it.
 set -u
-IMAGE=${ESPHOME_IMAGE:-ghcr.io/esphome/esphome:2026.11.0}         # the ESPHome version the program is built with (build.sh)
+IMAGE=${ESPHOME_IMAGE:-ghcr.io/esphome/esphome:2026.11.0@sha256:6351ae811202064bb3eb49dde982609b47acd523103a66d7b9c5c1431beea055}
 PORT="${1:-}"; WHAT="${2:-check}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$HERE/.esphome/build/parker/build/firmware.factory.bin"; PACK="$HERE/dist/songs.pack"

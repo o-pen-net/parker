@@ -14,7 +14,8 @@ esphome:
   name: parker
   friendly_name: Parker
   includes:
-    - include/audio_tap.h              # test aid: raw mic sound on TCP port 7777
+    - include/workshop.h             # two-pad hold, ten-minute lock and microphone power
+    - include/eye_status.h           # setup details and the two small signs on the screens
     - include/eyes.h                   # the eye shapes and expressions, one eye per screen
     - include/lights_fx.h              # the light effects of all four strips and the scenes across them
     - include/show_engine.h            # plays a music show's cues against the clock
@@ -51,8 +52,11 @@ esphome:
     - include/story_tell_art.h
     - include/story_tell.h
     - include/games.h                  # the games' director: stages, lights, what each asks of doors, gate and sound
+    - include/workshop_settings.h      # apply the workshop lock before saving a setting
     - include/sound_pack.h             # the songs' own storage area: finds the songs, receives a new pack over Wi-Fi
     - include/sound_volume.h           # the volume setting as the player's own volume
+  on_loop:
+    - lambda: 'id(network_guard).tick(workshop::unlocked());'
   on_boot:
     # First, before any part has been set up: hook the microphone's samples. Doing this later, with the microphone
     # already running on its own task, can crash at start-up: the list of hooks is rebuilt while that task is
@@ -60,9 +64,38 @@ esphome:
     - priority: 900
       then:
         - lambda: 'pack::begin();'                # the songs area (sound_pack.h)
-        - lambda: 'id(garage_mic).add_data_callback([](const std::vector<uint8_t> &d) { if (!id(mic_on)) return; audiotap::feed(d); syncprobe::feed(d, millis()); engine::feed(d, millis()); });'
+        - lambda: |-
+            id(garage_mic).add_data_callback([](const microphone::AudioCapture &audio) {
+              if (!workshop::listening.load()) return;
+              syncprobe::feed(audio.data, millis());
+              engine::feed(audio.data, millis());
+            });
         # and the amp's report of every piece of sound it has played: the shows' clock (audio_clock.h)
         - lambda: 'id(amp).add_audio_output_callback([](uint32_t frames, int64_t at_us) { audioclock::on_frames(frames, at_us); });'
+    # The template entities now have their defaults. Restore checked settings before the motors or Wi-Fi start.
+    - priority: 580
+      then:
+        - lambda: |-
+            workshop_settings::doors_closed_pos.begin(id(doors_closed_pos));
+            workshop_settings::doors_open_pos.begin(id(doors_open_pos));
+            workshop_settings::gate_shut_pos.begin(id(gate_shut_pos));
+            workshop_settings::gate_open_pos.begin(id(gate_open_pos));
+            workshop_settings::doors_steps.begin(id(doors_steps));
+            workshop_settings::doors_pause.begin(id(doors_pause));
+            workshop_settings::doors_open_time.begin(id(doors_open_time));
+            workshop_settings::doors_close_time.begin(id(doors_close_time));
+            workshop_settings::doors_hold.begin(id(doors_hold));
+            workshop_settings::doors_ease.begin(id(doors_ease));
+            workshop_settings::doors_test_cycles.begin(id(doors_test_cycles));
+            workshop_settings::doors_test_gap.begin(id(doors_test_gap));
+            workshop_settings::gate_move_time.begin(id(gate_move_time));
+            workshop_settings::weather_lat.begin(id(weather_lat));
+            workshop_settings::weather_lon.begin(id(weather_lon));
+            workshop_settings::gate_rest_open.begin(id(gate_rest_open));
+            // Load the old switch key directly. No boot-time exception in the ON command.
+            workshop::mic_pref = id(mic_switch).make_entity_preference<bool>();
+            bool saved = false;
+            id(mic_switch).publish_state(workshop::mic_pref.load(&saved) && saved);
     - priority: -100
       then:
         # silence, first thing: it takes the amp's three lines so they stop floating. With this played 3.5 s after the
@@ -70,9 +103,10 @@ esphome:
         - media_player.speaker.play_on_device_media_file:
             media_file: snd_silence
             announcement: true
-        # with "Microphone" off the loudness meter is stopped here, about a second after the start, not only after
-        # the doors and the gate have closed
-        - lambda: 'if (!id(mic_on)) id(mic_level).stop();'
+        # Both passive readers have attached their callbacks by now.
+        - lambda: |-
+            workshop::ready = true;
+            workshop::listen(id(garage_mic), id(mic_switch).state);
         - lambda: 'id(ota_running).publish_state(false);'
         - script.execute: boot_hello     # the bay strip shows that the garage has just started, and why
         - delay: 1s
@@ -87,14 +121,10 @@ esphome:
         - media_player.volume_set:      # the player follows the volume setting from power-up
             id: sounds
             volume: !lambda 'return soundvol::volume_for(id(sound_volume).state);'
-        # "Microphone" off (a privacy setting): the loudness meter, which
-        # started the microphone when the board started, is stopped again right here, and the word listener is not started.
-        - lambda: 'if (!id(mic_on)) id(mic_level).stop();'
         - delay: 500ms
         # mic data line (GPIO 10): weak pull-down, so an unplugged mic reads silence instead of noise picked up by the
         # floating pin (INMP441 datasheet: SD wants a pull-down anyway). Set after the I2S driver has claimed the pin.
         - lambda: 'gpio_pullup_dis(GPIO_NUM_10); gpio_pulldown_en(GPIO_NUM_10);'
-        - lambda: 'audiotap::begin();'
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -111,14 +141,30 @@ psram:
 # that is the socket the install instructions use, and the browser installer reads its log there.
 logger:
   hardware_uart: UART0
+  # INFO prints the setup password and update code on serial only. The build rejects CONFIG and above.
+  level: INFO
+  logs:
+    wifi: ERROR                    # nearby and saved network names stay out of the scan log
+    web_server_idf: ERROR          # a malformed POST warning can quote its URL
+
+# The stock captive portal brings its own web update handler, even with web_server.ota off.
+# Keep captive DNS and the network list. Use a POST form just on the setup network.
+external_components:
+  - source: { type: local, path: components }
+    components: [garage_net]
+
+garage_net:
+  id: network_guard
+  ota: firmware_update
 
 wifi:
+  # garage_net arms the radio before Wi-Fi setup, after setting both passwords.
+  # Safe mode skips that step and stays offline. Recovery then needs USB.
+  enable_on_boot: false
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   ap:
     ssid: "Parker"
-
-captive_portal:
 
 # The clock (for the clock screens) comes from the internet's time servers. The time zone is set on the control
 # page (Workshop, "Time zone"): from the weather place, or a fixed offset. UTC below is only the start value, until
@@ -138,7 +184,13 @@ http_request:
 # bay strip says hello), red if it failed.
 ota:
   - platform: esphome
+    id: firmware_update
+    password: ""                 # enable runtime authentication. An unshared key is set before Wi-Fi.
+    allow_partition_access: false
     on_begin:
+      # A handshake admitted just before closing can stall in the blocking size read.
+      # Last check before backend.begin(). The callback has no veto, so restart in that case.
+      - lambda: 'if (!workshop::unlocked() || !id(network_guard).update_code()) App.reboot();'
       - lambda: |-
           // did the update cut a move or a show short? Only then does a failed update shut things afterwards
           if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // also a story's picture
@@ -212,6 +264,8 @@ ota:
 
 web_server:
   port: 80
+  ota: false
+  log: false
   version: 3
   # Parker's own control page, stored on the board. The two files are served as /0.css and /0.js; the empty
   # URLs switch ESPHome's stock page off. Source: web/.
@@ -253,7 +307,6 @@ globals:
   - { id: ota_cut_doors, type: bool, restore_value: no, initial_value: "false" }
   - { id: ota_cut_gate, type: bool, restore_value: no, initial_value: "false" }
   - { id: stop_quiet, type: bool, restore_value: no, initial_value: "false" }
-  - { id: mic_on, type: bool, restore_value: no, initial_value: "true" }        # follows the switch "Microphone", which remembers its own state
   - { id: pack_ended_flag, type: bool, restore_value: no, initial_value: "false" }
   - { id: voice_deaf_ms, type: uint32_t, restore_value: no, initial_value: "0" }   # when the garage last made a sound of its own or ran a game
   - { id: show_tell, type: bool, restore_value: no, initial_value: "false" }       # "One Wheel Short" has the screens (William Tell)
@@ -297,30 +350,32 @@ servo:
     transition_length: 0s
     auto_detach_time: 0s
 
-# End points, in percent of the motor's full swing (-100 .. 100). Set them once on the web page; they are kept.
+# Travel in percent of full swing. Do not drive past the tested ends (doors +70/-72, gate +80/-80).
+# Keep each end on its own side of centre, with room for the doors to ease off by up to 10.
+# The workshop checks both new values and old settings before the first move (workshop_settings.h).
 number:
   - platform: template
     id: doors_closed_pos
     name: "Setup: doors closed position"
     entity_category: config
-    min_value: -100
-    max_value: 100
+    min_value: 10
+    max_value: 70
     step: 1
     mode: box
     initial_value: 70
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_closed_pos.set(x, workshop::unlocked());'
   - platform: template
     id: doors_open_pos
     name: "Setup: doors open position"
     entity_category: config
-    min_value: -100
-    max_value: 100
+    min_value: -72
+    max_value: -10
     step: 1
     mode: box
     initial_value: -70
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_open_pos.set(x, workshop::unlocked());'
   - platform: template
     id: doors_steps
     name: "Setup: doors move in jumps"
@@ -330,8 +385,8 @@ number:
     step: 1
     mode: box
     initial_value: 1
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_steps.set(x, workshop::unlocked());'
   - platform: template
     id: doors_pause
     name: "Setup: doors pause after a jump (ms)"
@@ -341,8 +396,8 @@ number:
     step: 50
     mode: box
     initial_value: 300
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_pause.set(x, workshop::unlocked());'
   - platform: template
     id: doors_open_time
     name: "Setup: doors open time (s, 0 = jumps)"
@@ -352,8 +407,8 @@ number:
     step: 0.1
     mode: box
     initial_value: 0
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_open_time.set(x, workshop::unlocked());'
   # The doors closed too hard and slapped every time: closing in one jump lets them drop.
   # A sweep lowers them on the bar instead. Opening must stay a jump: with a sweep longer than about 0.5 s door 5 no
   # longer opens fully (the motor pushes in proportion to how far it still has to go, and a creeping target never
@@ -367,8 +422,8 @@ number:
     step: 0.1
     mode: box
     initial_value: 0.6
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_close_time.set(x, workshop::unlocked());'
   - platform: template
     id: doors_hold
     name: "Setup: doors hold at the end (ms)"
@@ -378,8 +433,8 @@ number:
     step: 50
     mode: box
     initial_value: 400
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_hold.set(x, workshop::unlocked());'
   - platform: template
     id: doors_test_cycles
     name: "Test: doors cycles to run"
@@ -389,8 +444,8 @@ number:
     step: 1
     mode: box
     initial_value: 10
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_test_cycles.set(x, workshop::unlocked());'
   - platform: template
     id: doors_test_gap
     name: "Test: doors wait between moves (s)"
@@ -400,8 +455,8 @@ number:
     step: 0.5
     mode: box
     initial_value: 1.5
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_test_gap.set(x, workshop::unlocked());'
   - platform: template
     id: bays_brightness
     name: "Setup: bay lights brightness (%)"
@@ -447,30 +502,30 @@ number:
     step: 1
     mode: box
     initial_value: 2
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::doors_ease.set(x, workshop::unlocked());'
   - platform: template
     id: gate_shut_pos
     name: "Setup: gate shut position"
     entity_category: config
-    min_value: -100
-    max_value: 100
+    min_value: 10
+    max_value: 80
     step: 1
     mode: box
     initial_value: 80
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::gate_shut_pos.set(x, workshop::unlocked());'
   - platform: template
     id: gate_open_pos
     name: "Setup: gate open position"
     entity_category: config
-    min_value: -100
-    max_value: 100
+    min_value: -80
+    max_value: -10
     step: 1
     mode: box
     initial_value: -80
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::gate_open_pos.set(x, workshop::unlocked());'
   - platform: template
     id: gate_move_time
     name: "Setup: gate move time (s, 0 = jump)"
@@ -480,8 +535,8 @@ number:
     step: 0.1
     mode: box
     initial_value: 0.5
-    restore_value: true
-    optimistic: true
+    set_action:
+      - lambda: 'workshop_settings::gate_move_time.set(x, workshop::unlocked());'
 
   - platform: template
     id: sound_volume
@@ -512,8 +567,8 @@ number:
     max_value: 90
     step: 0.01
     mode: box
-    optimistic: true
-    restore_value: true
+    set_action:
+      - lambda: 'workshop_settings::weather_lat.set(x, workshop::unlocked());'
     initial_value: 0
   - platform: template
     id: weather_lon
@@ -524,8 +579,8 @@ number:
     max_value: 180
     step: 0.01
     mode: box
-    optimistic: true
-    restore_value: true
+    set_action:
+      - lambda: 'workshop_settings::weather_lon.set(x, workshop::unlocked());'
     initial_value: 0
 
 select:
@@ -632,7 +687,7 @@ script:
     then:
       - if:
           condition:
-            lambda: "return shows::running() || id(music_show).is_running() || id(doors_move).is_running() || id(gate_move).is_running() || id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || !id(mic_on);"      # also refused with "Microphone" off
+            lambda: "return shows::running() || id(music_show).is_running() || id(doors_move).is_running() || id(gate_move).is_running() || id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || !id(mic_switch).state || !id(garage_mic).is_running();"      # also refused with "Microphone" off
           then:
             - logger.log: "sound delay: not measured, something is playing or moving"
             - script.stop: sync_measure
@@ -865,8 +920,10 @@ script:
           games::stop(millis());
           auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
       - lambda: 'id(doors_test_done) = 0;'
-      - repeat:
-          count: !lambda "return (int) id(doors_test_cycles).state;"
+      # Finish closing if the workshop locks mid-cycle. Never start the next cycle while locked.
+      - while:
+          condition:
+            lambda: "return workshop::unlocked() && id(doors_test_done) < (int) id(doors_test_cycles).state;"
           then:
             - script.execute: { id: doors_move, open: true }
             - script.wait: doors_move
@@ -929,60 +986,40 @@ switch:
     name: "Setup: gate motor rests when open"
     icon: "mdi:sleep"
     entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON      # on, with the MG90S and arm rev 11
-  # Privacy: off = the garage hears nothing. The microphone's driver is stopped (no samples are
-  # read from it), the word listener and the loudness meter are stopped, a recording for "Borrow my engine" and the
-  # sound delay measurement are refused, and the test stream is closed. The setting is kept over a restart; after a
-  # start the microphone runs for the second or so it takes the board to start, and nothing is done with what it
-  # delivers. This is a switch in the program: the microphone itself stays powered (unplug it for a hardware off).
+    restore_mode: DISABLED
+    turn_on_action:
+      - lambda: 'workshop_settings::gate_rest_open.set(true, workshop::unlocked());'
+    turn_off_action:
+      - lambda: 'workshop_settings::gate_rest_open.set(false, workshop::unlocked());'
+  # I2S belongs to this switch alone. A first install stays quiet until a parent opts in.
   - platform: template
     id: mic_switch
     name: "Microphone"
     icon: "mdi:microphone-off"
-    # ON unless it was switched off (without this line a switch comes up "off" at the first start and runs its
-    # turn-off action, so the microphone would be off after the first install). At every start the
-    # switch itself runs the action of its remembered state; the parts that are not set up yet are left alone then
-    # (the loudness meter starts by itself, and on_boot stops it again if the microphone is to be off).
-    restore_mode: RESTORE_DEFAULT_ON
-    lambda: 'return id(mic_on);'
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: |-
-          id(mic_on) = true;
-          if (millis() < 4000) return;           // at a start
-          id(mic_level).start();                 // the word listener (voice_commands.yaml) comes back by itself within a second
+          if (!workshop::unlocked() || !workshop::ready || id(mic_switch).state) return;
+          if (!workshop::save_mic(true)) { workshop::save_mic(false); return; }
+          workshop::listen(id(garage_mic), true);
+          id(mic_switch).publish_state(true);
     turn_off_action:
       - lambda: |-
-          id(mic_on) = false;
-          if (millis() < 4000) return;           // at a start: on_boot does the stopping
-          if (games::st().game == games::ENGINE && games::st().phase <= games::EP_WORK) games::stop(millis());    // a take in progress
-          syncprobe::disarm(); id(sync_measure).stop();
-          id(mic_level).stop();
-          audiotap::enabled = false;
-      # "off" is written to the chip at once (settings are otherwise written once a minute, so pulling the plug
-      # right after switching off would bring the microphone back on)
-      - delay: 1s
-      - lambda: 'if (!id(mic_on)) global_preferences->sync();'
-  - platform: template
-    id: mic_tap
-    name: "Setup: microphone test stream"   # lets a computer on the home network read the raw microphone sound (port 7777); for tests only
-    icon: "mdi:access-point"
-    entity_category: config
-    restore_mode: ALWAYS_OFF
-    lambda: 'return audiotap::enabled;'
-    turn_on_action:
-      - lambda: 'audiotap::enabled = id(mic_on);'
-    turn_off_action:
-      - lambda: 'audiotap::enabled = false;'
+          workshop::listen(id(garage_mic), false);
+          syncprobe::disarm();
+          id(sync_measure).stop();
+          if (games::st().game == games::ENGINE && games::st().phase <= games::EP_WORK) games::stop(millis());
+          workshop::save_mic(false);
+          id(mic_switch).publish_state(false);
   - platform: template
     id: pack_accept
     name: "Songs: accept a new pack"      # on: the garage takes a new song pack on port 7778 (tools/send_pack.py); off again by itself
     icon: "mdi:music-box-multiple"
     entity_category: config
     restore_mode: ALWAYS_OFF
-    lambda: 'return pack::st().accept;'
+    lambda: 'return pack::st().accept.load();'
     turn_on_action:
-      - lambda: 'pack::st().accept_seen = false; pack::st().accept = true;'      # the ten minutes count from now
+      - lambda: 'pack::st().accept = workshop::unlocked();'
     turn_off_action:
       - lambda: 'pack::st().accept = false;'
   - platform: template
@@ -1011,6 +1048,7 @@ switch:
     restore_mode: RESTORE_DEFAULT_ON
   - platform: template
     id: sw_doors
+    restore_mode: DISABLED       # on_boot closes one motor at a time, after restoring the checked settings
     name: "Doors 1 to 5"
     icon: "mdi:garage-open-variant"
     lambda: "return id(doors_are_open);"
@@ -1021,6 +1059,7 @@ switch:
       - script.execute: { id: doors_move, open: false }
   - platform: template
     id: sw_gate
+    restore_mode: DISABLED       # on_boot closes one motor at a time, after restoring the checked settings
     name: "Star gate"
     icon: "mdi:star"
     lambda: "return id(gate_is_open);"
@@ -1031,6 +1070,24 @@ switch:
       - script.execute: { id: gate_move, open: false }
 
 button:
+  - platform: template
+    id: clear_location
+    name: "Weather: clear location"
+    icon: "mdi:map-marker-off"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          // Save both coordinates in the same pass before confirming the change to the page.
+          const bool allowed = workshop::unlocked();
+          if (!workshop_settings::clear_location(allowed, []() { return global_preferences->sync(); })) {
+            if (!allowed) return;
+            ESP_LOGE("weather", "Could not save the cleared location");
+            return;
+          }
+          sky::info() = {};
+          clockzone::place() = {};
+          id(tz_place_have) = false;
+          id(tz_place_secs) = 0;
   # writes the kept record of the last program crash to the log (see boot_info.h); changes nothing
   - platform: template
     name: "Setup: print last crash"
@@ -1152,7 +1209,7 @@ button:
               shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || shows::motors().closing || id(doors_test).is_running() || pack::uploading()) return;   // a show, an update, a motor move still waiting, the door test, or a new song pack coming in
           { games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
             gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running(); }      // as things stand at this press
-          if (!id(mic_on)) return;                    // "Microphone" is off: nothing is recorded
+          if (!id(mic_switch).state || !id(garage_mic).is_running()) return;                    // "Microphone" is off: nothing is recorded
           games::engine_record(millis());
   - platform: template
     name: "Engine: my car"
@@ -1584,7 +1641,10 @@ button:
     name: "Test: run doors cycles"
     icon: "mdi:repeat"
     on_press:
-      - script.execute: doors_test
+      - if:
+          condition: { lambda: 'return workshop::unlocked();' }
+          then:
+            - script.execute: doors_test
   - platform: template
     name: "Test: stop doors cycles"
     icon: "mdi:stop"
@@ -1606,7 +1666,7 @@ button:
       - light.turn_off: light_top_star
       - light.turn_off: light_top_back
 
-# ---- touch pads in the back wall (TTP223: output goes high while touched). Tap = its own door(s); hold 3 s = all -----------------------------------------
+# ---- readings for the control page
 text_sensor:
   - platform: version
     name: "Firmware"                      # ESPHome version and when this firmware was built
@@ -1675,7 +1735,14 @@ binary_sensor:
     entity_category: diagnostic
     lambda: "return !id(eye_b).is_failed();"
   - platform: template
-    name: "Microphone running"            # the microphone's driver is reading samples (off within a second of "Microphone" off)
+    name: "Workshop unlocked"
+    lambda: "return workshop::unlocked();"
+  - platform: template
+    name: "Microphone save failed"
+    entity_category: diagnostic
+    lambda: "return workshop::save_failed;"
+  - platform: template
+    name: "Microphone running"
     entity_category: diagnostic
     lambda: "return id(garage_mic).is_running();"
   - platform: template
@@ -1684,72 +1751,25 @@ binary_sensor:
   - platform: template
     name: "Sound playing"
     lambda: "return id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;"
+  # One reader below decides between taps, a single hold and the workshop gesture.
   - platform: gpio
     id: touch_doors
     name: "Touch: doors"
     pin: { number: GPIO1, mode: { input: true, pulldown: true } }
     filters:
-      - delayed_on: 60ms
-      - delayed_off: 150ms
-    # a tap (finger off again within 3 s) flips the doors; a hold of 3 s opens or closes everything
-    on_click:
-      min_length: 30ms
-      max_length: 2900ms
-      then:
-        - lambda: |-
-            // the tap belongs to whoever had the pad when the finger went down: if a game began or ended while it
-            // was held, the tap does nothing at all (it must not shut the doors of a game that was just stopped)
-            // (every start and end of a game counts the serial number up, so the same game started again is another owner)
-            if (id(pad_doors_owner) != games::st().serial) return;
-            // a finger that was already down when the game began (the pad reports a touch 60 ms late): not a tap for it
-            if (games::active() && (int32_t) (games::st().g0 - id(pad_doors_down)) >= 0) return;
-            games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
-            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running();
-            if (games::pad_doors(millis(), gi)) return;                   // a game was waiting for this tap
-            id(sw_doors).toggle();
+      - delayed_on_off: 60ms
     on_press:
       - lambda: 'id(pad_doors_owner) = games::st().serial; id(pad_doors_down) = millis() - 90;'
-    on_multi_click:
-      - timing:
-          - ON for at least 3s
-        invalid_cooldown: 0ms          # a hold that follows a tap within a second counts too (default: ignored for 1 s)
-        then:
-          - lambda: |-
-              if (!games::active()) return;
-              games::stop(millis());                   // a game ends, with its sound
-              auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
-          - script.execute: all_toggle
   - platform: gpio
     id: touch_gate
     name: "Touch: star gate"
     pin: { number: GPIO2, mode: { input: true, pulldown: true } }
     filters:
-      - delayed_on: 60ms
-      - delayed_off: 150ms
-    on_click:
-      min_length: 30ms
-      max_length: 2900ms
-      then:
-        - lambda: |-
-            if (id(pad_star_owner) != games::st().serial) return;         // as on the door pad
-            if (games::active() && (int32_t) (games::st().g0 - id(pad_star_down)) >= 0) return;
-            if (games::pad_star(millis())) return;                        // "Borrow my engine" has the star pad
-            id(sw_gate).toggle();
+      - delayed_on_off: 60ms
     on_press:
       - lambda: 'id(pad_star_owner) = games::st().serial; id(pad_star_down) = millis() - 90;'
-    on_multi_click:
-      - timing:
-          - ON for at least 3s
-        invalid_cooldown: 0ms          # a hold that follows a tap within a second counts too (default: ignored for 1 s)
-        then:
-          - lambda: |-
-              if (!games::active()) return;
-              games::stop(millis());                   // a game ends, with its sound
-              auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
-          - script.execute: all_toggle
 
-# ---- mic check (INMP441 on I2S). No voice yet: this only shows a level on the web page, so the mic and its six
-# solder joints can be proven before the mic goes behind the door block's cover. L/R is tied to ground = left channel.
+# INMP441 on I2S. L/R is tied to ground for the left channel.
 i2s_audio:
   - id: i2s_mic
     i2s_lrclk_pin: GPIO11        # WS
@@ -2027,7 +2047,7 @@ sensor:
   - platform: sound_level
     id: mic_level
     microphone: garage_mic
-    passive: false
+    passive: true
     measurement_duration: 500ms
     rms:
       name: "Mic: level"
@@ -2100,9 +2120,33 @@ i2c:
     frequency: 400kHz
 
 interval:
-  - interval: 250ms
+  # A tap belongs to the game that owned the pad when the finger went down.
+  - interval: 20ms
     then:
-      - lambda: "audiotap::poll();"
+      - lambda: |-
+          static workshop::Pads pads;
+          if (!id(touch_doors).has_state() || !id(touch_gate).has_state()) return;
+          const auto action = workshop::poll(pads, id(touch_doors).state, id(touch_gate).state, workshop::now_ms());
+          if (action == workshop::UNLOCK) {
+            id(network_guard).new_unlock();
+          } else if (action == workshop::ALL) {
+            if (games::active()) {
+              games::stop(millis());
+              auto c = id(sounds).make_call();
+              c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform();
+            }
+            id(all_toggle).execute();
+          } else if (action == workshop::DOORS) {
+            if (id(pad_doors_owner) != games::st().serial) return;
+            if (games::active() && (int32_t) (games::st().g0 - id(pad_doors_down)) >= 0) return;
+            games::In &gi = games::in_now(); gi.doors_open = id(doors_are_open); gi.gate_open = id(gate_is_open);
+            gi.doors_moving = id(doors_move).is_running(); gi.gate_moving = id(gate_move).is_running();
+            if (!games::pad_doors(millis(), gi)) id(sw_doors).toggle();
+          } else if (action == workshop::STAR) {
+            if (id(pad_star_owner) != games::st().serial) return;
+            if (games::active() && (int32_t) (games::st().g0 - id(pad_star_down)) >= 0) return;
+            if (!games::pad_star(millis())) id(sw_gate).toggle();
+          }
   # Screens when idle: with one of the scenes chosen in "Eyes" (from "Little car" on) and no show running, that scene
   # plays by itself: the car drives across and back, the bells take turns, snow falls and is cleared, and so on.
   - interval: 250ms
@@ -2164,7 +2208,7 @@ interval:
                                       id(sounds).state == media_player::MEDIA_PLAYER_STATE_PLAYING || id(sounds).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
             const bool pack_moving = id(doors_move).is_running() || id(gate_move).is_running() || id(doors_test).is_running() ||
                                      shows::motors().want_doors >= 0 || shows::motors().want_gate >= 0 || games::st().pend_doors >= 0 || games::st().pend_gate >= 0;
-            const uint8_t pk = pack::poll(now, pack_playing, pack_moving);
+            const uint8_t pk = pack::poll(pack_playing, pack_moving);
             if (pk == pack::GRANTED) { auto c = id(sounds).make_call(); c.set_command(media_player::MEDIA_PLAYER_COMMAND_STOP); c.set_announcement(true); c.perform(); }
             if (pk == pack::ENDED) id(pack_ended_flag) = true;
           }
@@ -2337,6 +2381,7 @@ interval:
             if (!id(ts_clock_zone).has_state() || id(ts_clock_zone).state != zt) id(ts_clock_zone).publish_state(zt);
           }
           static char at[8] = "never";
+          if (!sky::place_set(lat, lon)) strcpy(at, "never");
           const auto tm = id(garage_clock).now();
           if (sky::info().have && (!had || sky::info().at_ms != had_at) && tm.is_valid()) snprintf(at, sizeof(at), "%02d:%02d", tm.hour, tm.minute);
           char clock[16] = "not set yet";
@@ -2529,25 +2574,35 @@ display:
     address: 0x3C
     update_interval: never        # refreshed by hand, in turn with the other screen (interval below)
     lambda: |-
-      // one eye per screen; eyes.h draws it. Auto: half shut when all is closed, wide and looking toward whatever
-      // opens, happy for a moment when something opens. The select "Eyes" picks a fixed expression or the demo.
-      if (fx::live().scene == fx::S_INSTALL) {                    // an update is coming in: a bar that fills up
-        it.rectangle(6, 22, 116, 20);
-        it.filled_rectangle(9, 25, (int) (110 * fx::live().install), 14);
-        return;
-      }
-      const bool blink = millis() < id(blink_until);
-      const bool awake = id(doors_are_open) || id(gate_is_open);
-      int dx = 0;
-      if (id(doors_are_open) && !id(gate_is_open)) dx = 22;       // doors are to the garage's right of the billboard
-      if (id(gate_is_open) && !id(doors_are_open)) dx = -22;      // the star gate is to its left
-      const int react = millis() < id(eye_react_until) ? id(eye_react_mode) : 0;
-      auto ai = id(eyes_mode).active_index();
-      if (id(show_tell) && shows::running()) { tell::draw(it, id(eye_a_left).state, millis() - shows::state().t0); return; }   // William Tell's story
-      if (zoo::active()) { zoo::draw(it, id(eye_a_left).state, millis()); return; }              // the Animals game
-      if (stage::active()) { stage::draw(it, id(eye_a_left).state, millis()); return; }          // a game, the clock or the weather
-      if (eyeshow::active()) { eyeshow::draw(it, id(eye_a_left).state, millis()); return; }      // a show has the screens
-      eyes::draw(it, id(eye_a_left).state, ai.has_value() ? (int) ai.value() : 0, millis(), blink, awake, dx, react);
+      // Draw the signs after every scene, including ones that return early.
+      const bool unlocked = workshop::unlocked();
+      auto draw_scene = [&]() {
+        if (const char *key = garage_net::ap_password()) {
+          eye_status::setup(it, "Parker", key, unlocked);
+          return;
+        }
+        // one eye per screen; eyes.h draws it. Auto: half shut when all is closed, wide and looking toward whatever
+        // opens, happy for a moment when something opens. The select "Eyes" picks a fixed expression or the demo.
+        if (fx::live().scene == fx::S_INSTALL) {                    // an update is coming in: a bar that fills up
+          it.rectangle(6, 22, 116, 20);
+          it.filled_rectangle(9, 25, (int) (110 * fx::live().install), 14);
+          return;
+        }
+        const bool blink = millis() < id(blink_until);
+        const bool awake = id(doors_are_open) || id(gate_is_open);
+        int dx = 0;
+        if (id(doors_are_open) && !id(gate_is_open)) dx = 22;       // doors are to the garage's right of the billboard
+        if (id(gate_is_open) && !id(doors_are_open)) dx = -22;      // the star gate is to its left
+        const int react = millis() < id(eye_react_until) ? id(eye_react_mode) : 0;
+        auto ai = id(eyes_mode).active_index();
+        if (id(show_tell) && shows::running()) { tell::draw(it, id(eye_a_left).state, millis() - shows::state().t0); return; }   // William Tell's story
+        if (zoo::active()) { zoo::draw(it, id(eye_a_left).state, millis()); return; }              // the Animals game
+        if (stage::active()) { stage::draw(it, id(eye_a_left).state, millis()); return; }          // a game, the clock or the weather
+        if (eyeshow::active()) { eyeshow::draw(it, id(eye_a_left).state, millis()); return; }      // a show has the screens
+        eyes::draw(it, id(eye_a_left).state, ai.has_value() ? (int) ai.value() : 0, millis(), blink, awake, dx, react);
+      };
+      draw_scene();
+      eye_status::signs(it, unlocked, id(garage_mic).is_running(), id(network_guard).update_code());
   - platform: ssd1306_i2c
     id: eye_b
     i2c_id: bus_eye_b
@@ -2555,22 +2610,32 @@ display:
     address: 0x3C
     update_interval: never        # refreshed by hand, in turn with the other screen (interval below)
     lambda: |-
-      // one eye per screen; eyes.h draws it. Auto: half shut when all is closed, wide and looking toward whatever
-      // opens, happy for a moment when something opens. The select "Eyes" picks a fixed expression or the demo.
-      if (fx::live().scene == fx::S_INSTALL) {                    // an update is coming in: a bar that fills up
-        it.rectangle(6, 22, 116, 20);
-        it.filled_rectangle(9, 25, (int) (110 * fx::live().install), 14);
-        return;
-      }
-      const bool blink = millis() < id(blink_until);
-      const bool awake = id(doors_are_open) || id(gate_is_open);
-      int dx = 0;
-      if (id(doors_are_open) && !id(gate_is_open)) dx = 22;       // doors are to the garage's right of the billboard
-      if (id(gate_is_open) && !id(doors_are_open)) dx = -22;      // the star gate is to its left
-      const int react = millis() < id(eye_react_until) ? id(eye_react_mode) : 0;
-      auto ai = id(eyes_mode).active_index();
-      if (id(show_tell) && shows::running()) { tell::draw(it, !id(eye_a_left).state, millis() - shows::state().t0); return; }  // William Tell's story
-      if (zoo::active()) { zoo::draw(it, !id(eye_a_left).state, millis()); return; }             // the Animals game
-      if (stage::active()) { stage::draw(it, !id(eye_a_left).state, millis()); return; }         // a game, the clock or the weather
-      if (eyeshow::active()) { eyeshow::draw(it, !id(eye_a_left).state, millis()); return; }     // a show has the screens
-      eyes::draw(it, !id(eye_a_left).state, ai.has_value() ? (int) ai.value() : 0, millis(), blink, awake, dx, react);
+      // Draw the signs after every scene, including ones that return early.
+      const bool unlocked = workshop::unlocked();
+      auto draw_scene = [&]() {
+        if (const char *key = garage_net::ap_password()) {
+          eye_status::setup(it, "Parker", key, unlocked);
+          return;
+        }
+        // one eye per screen; eyes.h draws it. Auto: half shut when all is closed, wide and looking toward whatever
+        // opens, happy for a moment when something opens. The select "Eyes" picks a fixed expression or the demo.
+        if (fx::live().scene == fx::S_INSTALL) {                    // an update is coming in: a bar that fills up
+          it.rectangle(6, 22, 116, 20);
+          it.filled_rectangle(9, 25, (int) (110 * fx::live().install), 14);
+          return;
+        }
+        const bool blink = millis() < id(blink_until);
+        const bool awake = id(doors_are_open) || id(gate_is_open);
+        int dx = 0;
+        if (id(doors_are_open) && !id(gate_is_open)) dx = 22;       // doors are to the garage's right of the billboard
+        if (id(gate_is_open) && !id(doors_are_open)) dx = -22;      // the star gate is to its left
+        const int react = millis() < id(eye_react_until) ? id(eye_react_mode) : 0;
+        auto ai = id(eyes_mode).active_index();
+        if (id(show_tell) && shows::running()) { tell::draw(it, !id(eye_a_left).state, millis() - shows::state().t0); return; }  // William Tell's story
+        if (zoo::active()) { zoo::draw(it, !id(eye_a_left).state, millis()); return; }             // the Animals game
+        if (stage::active()) { stage::draw(it, !id(eye_a_left).state, millis()); return; }         // a game, the clock or the weather
+        if (eyeshow::active()) { eyeshow::draw(it, !id(eye_a_left).state, millis()); return; }     // a show has the screens
+        eyes::draw(it, !id(eye_a_left).state, ai.has_value() ? (int) ai.value() : 0, millis(), blink, awake, dx, react);
+      };
+      draw_scene();
+      eye_status::signs(it, unlocked, id(garage_mic).is_running(), id(network_guard).update_code());

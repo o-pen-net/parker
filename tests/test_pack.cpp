@@ -26,6 +26,7 @@ int main(int argc, char **argv) {
     // damage of every kind must be refused
     pack::Index b = ix; b.magic ^= 1; CHECK(pack::check(b, AREA));
     b = ix; b.version = 1; CHECK(pack::check(b, AREA));
+    b = ix; b.count = 0; CHECK(pack::check(b, AREA));
     b = ix; b.count = 33; CHECK(pack::check(b, AREA));
     b = ix; b.total = AREA + 1; CHECK(pack::check(b, AREA));
     b = ix; b.e[1].offset = 100; CHECK(pack::check(b, AREA));                         // inside the index

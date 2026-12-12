@@ -28,8 +28,8 @@ inline void arm(uint32_t now) { Probe &p = probe(); p.result = -1; p.t_cmd = now
 inline void disarm() { probe().armed = false; }
 static const int NEED = 6;             // blocks of 4 ms in a row
 
-// called with every block of microphone samples (16 kHz, 32 bit, as audio_tap.h gets them)
-inline void feed(const std::vector<uint8_t> &d, uint32_t now) {
+// called with every block of microphone samples (16 kHz, 32 bit)
+template<class Samples> inline void feed(const Samples &d, uint32_t now) {
   Probe &p = probe();
   const size_t n = d.size() / 4;
   if (n < 64) return;

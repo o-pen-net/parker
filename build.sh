@@ -6,12 +6,12 @@
 set -eu
 cd "$(dirname "$0")"
 VER=${1:-dev}
-IMAGE=${ESPHOME_IMAGE:-ghcr.io/esphome/esphome:2026.11.0}     # pinned: the version this firmware was built and tested with
+IMAGE=${ESPHOME_IMAGE:-ghcr.io/esphome/esphome:2026.11.0@sha256:6351ae811202064bb3eb49dde982609b47acd523103a66d7b9c5c1431beea055}
 CSV=partitions/parker.csv
 if [ ! -f secrets.yaml ]; then
   cp secrets.yaml.example secrets.yaml
   echo "note: no secrets.yaml, so it was made from secrets.yaml.example. This build does not know your Wi-Fi:"
-  echo "      the board opens its own network \"Parker\" and you choose your Wi-Fi there (see tools/README.md)."
+  echo "      the board opens its own network \"Parker\" with a password on the eye screens (see tools/README.md)."
 fi
 # where the song pack goes, from the partition table
 part() { awk -F, -v n="$1" -v c="$2" '$1 ~ "^"n"[ \t]*$" { gsub(/[ \t]/, "", $c); print $c }' $CSV; }

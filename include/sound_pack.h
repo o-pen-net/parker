@@ -19,12 +19,10 @@
 // or a flash over USB that broke off, a damaged chip), the garage has no songs and says why; everything else works.
 //
 // A new pack arrives over Wi-Fi on TCP port 7778 (tools/send_pack.py): only while the switch "Songs: accept a new
-// pack" is on (it goes off by itself after ten minutes or one pack). The receiving task asks the main loop first;
-// the main loop grants it only when nothing plays and no motor moves, stops the player and closes the songs to
-// everything (lock) BEFORE the first byte of the area is erased, and opens them again only after it has read the
-// new index itself. The index is erased first, the songs are written and read back, the SHA-256 is compared, and the
-// index is written last and read back. A transfer that breaks off leaves a garage without songs that accepts the
-// pack again.
+// pack" is on and the workshop is unlocked. The main loop stops the player and closes the songs to readers.
+// Receive the whole pack into PSRAM and check its SHA-256 before touching flash. The single songs area is then
+// replaced in place, the songs read back and checked, the index written last and read back. Cutting power during
+// that final write can still cost the old songs. The sender supplies the checksum, so use a trusted network.
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -52,6 +50,7 @@ static const int HEAD_BYTES = 12;                // magic, version, count, total
 inline const char *check(const Index &ix, uint32_t area_bytes) {
   if (ix.magic != MAGIC) return "no song pack here";
   if (ix.version != VERSION) return "song pack of another version";
+  if (ix.count == 0) return "song pack: no songs";
   if (ix.count > MAX_SONGS) return "song pack: too many songs";
   if (ix.total < INDEX_BYTES || ix.total > area_bytes) return "song pack: longer than the songs area";
   uint32_t at = INDEX_BYTES;
@@ -73,7 +72,10 @@ inline int find(const Index &ix, const char *key) {
 }  // namespace pack
 
 #ifndef PACK_PC_TEST
+#include <atomic>
 #include <lwip/sockets.h>
+#include "workshop.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -86,8 +88,7 @@ inline int find(const Index &ix, const char *key) {
 namespace pack {
 
 static const int PORT = 7778;
-static const uint32_t ACCEPT_MS = 600000;        // the switch goes off by itself after ten minutes
-static const int64_t UPLOAD_MAX_US = 900000000;  // a transfer may take 15 minutes at most
+static const int64_t UPLOAD_MAX_US = 600000000;  // the workshop itself also closes after ten minutes
 enum UploadState : uint8_t { U_IDLE = 0, U_ASKING, U_RECEIVING, U_CHECKING, U_DONE, U_FAILED };
 
 struct State {
@@ -100,20 +101,18 @@ struct State {
   esphome::audio::AudioFile file[MAX_SONGS];
   const char *problem = "being checked";
   // between the two tasks (single words, written by one side each)
-  volatile bool lock = false;                    // main loop: the songs are closed (a new pack is coming, or its index is not read yet)
-  volatile bool want = false;                    // worker: "may I start?"; main loop answers with grant or refuse
-  volatile bool grant = false, refuse = false;
-  volatile bool xfer = false;                    // main loop sets it with the grant; the worker clears it when it is done
-  volatile bool playing_now = true;              // main loop, every pass: is anything playing right now
-  volatile bool accept = false;                  // the switch "Songs: accept a new pack"
-  volatile bool checked = false, check_ok = false;      // worker: the pack in the area has been checked against its SHA-256
-  volatile bool reload = false;                  // worker: finished; the main loop reads the index again and opens the songs
-  volatile uint8_t up = U_IDLE;
-  volatile uint32_t up_total = 0, up_done = 0;
+  bool lock = false;                    // main loop: the songs are closed (a new pack is coming, or its index is not read yet)
+  std::atomic<bool> want = false;                    // worker: "may I start?"; main loop answers with grant or refuse
+  std::atomic<bool> grant = false, refuse = false;
+  std::atomic<bool> xfer = false;                    // main loop sets it with the grant; the worker clears it when it is done
+  std::atomic<bool> playing_now = true;              // main loop, every pass: is anything playing right now
+  std::atomic<bool> accept = false;                  // the switch "Songs: accept a new pack"
+  std::atomic<bool> checked = false, check_ok = false;      // worker: the pack in the area has been checked against its SHA-256
+  std::atomic<bool> reload = false;                  // worker: finished; the main loop reads the index again and opens the songs
+  std::atomic<uint8_t> up = U_IDLE;
+  std::atomic<uint32_t> up_total = 0, up_done = 0;
   const char *refuse_why = "";
-  char up_text[96] = "";
-  uint32_t accept_ms = 0;
-  bool accept_seen = false;
+  std::atomic<const char *> up_text{""};
   bool task_started = false;
 };
 inline State &st() { static State s; return s; }
@@ -147,10 +146,11 @@ inline float progress() {
 }
 
 // SHA-256 over the index's numbers and entries and over the songs, as make_pack.py computes it.
-inline void sha_begin(mbedtls_sha256_context &c, const Index &ix) {
-  mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
-  mbedtls_sha256_update(&c, (const unsigned char *) &ix, HEAD_BYTES);
-  mbedtls_sha256_update(&c, (const unsigned char *) ix.e, sizeof(Entry) * (ix.count <= MAX_SONGS ? ix.count : 0));
+inline bool sha_begin(mbedtls_sha256_context &c, const Index &ix) {
+  mbedtls_sha256_init(&c);
+  return mbedtls_sha256_starts(&c, 0) == 0 &&
+         mbedtls_sha256_update(&c, (const unsigned char *) &ix, HEAD_BYTES) == 0 &&
+         mbedtls_sha256_update(&c, (const unsigned char *) ix.e, sizeof(Entry) * ix.count) == 0;
 }
 // The pack that is in the area now: is it whole? Reads the whole pack (worker task; about a second).
 inline bool verify_area() {
@@ -158,13 +158,16 @@ inline bool verify_area() {
   if (!s.part || !s.map) return false;
   Index ix; memcpy(&ix, s.map, sizeof(ix));
   if (check(ix, s.part->size)) return false;
-  mbedtls_sha256_context c; sha_begin(c, ix);
-  for (uint32_t p = INDEX_BYTES; p < ix.total; p += 65536) {
-    mbedtls_sha256_update(&c, s.map + p, ix.total - p < 65536 ? ix.total - p : 65536);
+  mbedtls_sha256_context c;
+  bool ok = sha_begin(c, ix);
+  for (uint32_t p = INDEX_BYTES; ok && p < ix.total; p += 65536) {
+    ok = mbedtls_sha256_update(&c, s.map + p, ix.total - p < 65536 ? ix.total - p : 65536) == 0;
     vTaskDelay(1);
   }
-  uint8_t got[32]; mbedtls_sha256_finish(&c, got); mbedtls_sha256_free(&c);
-  return memcmp(got, ix.sha256, 32) == 0;
+  uint8_t got[32];
+  ok = ok && mbedtls_sha256_finish(&c, got) == 0 && memcmp(got, ix.sha256, 32) == 0;
+  mbedtls_sha256_free(&c);
+  return ok;
 }
 // Main loop: take the index of the checked pack into memory and build what the player gets.
 inline void load() {
@@ -210,10 +213,27 @@ inline bool read_all(int c, uint8_t *buf, size_t n, int64_t deadline_us) {
 }
 inline void fail(int c, const char *why) {
   State &s = st();
-  snprintf(s.up_text, sizeof(s.up_text), "%s", why);
+  s.up_text = why;
   ESP_LOGW("songs", "new pack refused or failed: %s", why);
   if (c >= 0) { reply(c, "ERR "); reply(c, why); reply(c, "\n"); }
 }
+// Small blocks fit around the sound buffers. Refuse a pack that will not fit, even if it would fit in flash.
+struct Staging {
+  static constexpr uint32_t BLOCK = 65536;
+  uint8_t *blocks[0x880000 / BLOCK] = {};       // at most the size of the songs area
+  bool reserve(uint32_t bytes) {
+    if (bytes > sizeof(blocks) / sizeof(*blocks) * BLOCK) return false;
+    for (uint32_t at = 0; at < bytes; at += BLOCK) {
+      auto &b = blocks[at / BLOCK];
+      b = (uint8_t *) heap_caps_malloc(bytes - at < BLOCK ? bytes - at : BLOCK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!b) return false;
+    }
+    return true;
+  }
+  uint8_t *chunk(uint32_t at) const { return blocks[at / BLOCK] + at % BLOCK; }
+  ~Staging() { for (auto *b : blocks) if (b) heap_caps_free(b); }
+};
+
 inline void receive(int c) {
   State &s = st();
   const int64_t deadline = esp_timer_get_time() + UPLOAD_MAX_US;
@@ -255,45 +275,65 @@ inline void receive(int c) {
   {
     int quiet = 0;
     for (int i = 0; i < 300 && quiet < 25; i++) { vTaskDelay(pdMS_TO_TICKS(20)); quiet = s.playing_now ? 0 : quiet + 1; }
-    if (quiet < 25) { s.up = U_IDLE; fail(c, "Parker did not go quiet"); s.xfer = false; s.reload = true; return; }
+    if (quiet < 25) { s.accept = false; s.up = U_IDLE; fail(c, "Parker did not go quiet"); s.xfer = false; s.reload = true; return; }
   }
   s.up_total = total; s.up_done = 0; s.up = U_RECEIVING;
-  snprintf(s.up_text, sizeof(s.up_text), "receiving");
-  s.checked = false; s.check_ok = false;
-  bool ok = true; const char *why = "";
-  if (esp_partition_erase_range(s.part, 0, INDEX_BYTES) != ESP_OK) { ok = false; why = "could not erase"; }
-  else reply(c, "OK\n");
-  uint32_t at = INDEX_BYTES, erased_to = INDEX_BYTES, said = 0;
-  mbedtls_sha256_context sha; sha_begin(sha, ix);
+  Staging stage;
+  bool ok = stage.reserve(total - INDEX_BYTES);
+  const char *why = "not enough free memory for the pack: try a smaller one or use USB";
+  if (ok) reply(c, "OK\n");
+
+  uint32_t at = INDEX_BYTES, said = 0;
+  mbedtls_sha256_context sha;
+  if (!sha_begin(sha, ix)) { ok = false; why = "could not start the checksum"; }
   while (at < total && ok) {
-    const uint32_t want_n = total - at < sizeof(buf) ? total - at : sizeof(buf);
-    if (!read_all(c, buf, want_n, deadline)) { ok = false; why = "transfer broke off: Parker has no songs now, send the pack again"; break; }
-    if (at + want_n > erased_to) {               // erase ahead, 64 kB at a time (the last piece may be shorter)
-      uint32_t len = 65536;
-      if (erased_to + len > s.part->size) len = s.part->size - erased_to;
-      if (esp_partition_erase_range(s.part, erased_to, len) != ESP_OK) { ok = false; why = "could not erase"; break; }
-      erased_to += len;
-      vTaskDelay(1);
-    }
-    if (esp_partition_write(s.part, at, buf, want_n) != ESP_OK) { ok = false; why = "could not write"; break; }
-    mbedtls_sha256_update(&sha, buf, want_n);
-    at += want_n; s.up_done = at;
+    if (!workshop::unlocked() || !s.accept) { ok = false; why = "workshop locked or transfer cancelled"; break; }
+    const uint32_t n = total - at < sizeof(buf) ? total - at : sizeof(buf);
+    uint8_t *chunk = stage.chunk(at - INDEX_BYTES);      // 4096-byte chunks never straddle two blocks
+    if (!read_all(c, chunk, n, deadline)) { ok = false; why = "transfer broke off before anything was changed"; break; }
+    if (mbedtls_sha256_update(&sha, chunk, n) != 0) { ok = false; why = "could not check received songs"; break; }
+    at += n; s.up_done = at;
     if (at - said >= 262144) { said = at; char p[32]; snprintf(p, sizeof(p), "P %lu\n", (unsigned long) at); reply(c, p); }
   }
   uint8_t got[32];
-  mbedtls_sha256_finish(&sha, got); mbedtls_sha256_free(&sha);
-  if (ok && memcmp(got, want, 32) != 0) { ok = false; why = "checksum of what arrived is wrong: send the pack again"; }
-  if (ok) {                                      // what is on the chip now, read back
+  if (ok && (mbedtls_sha256_finish(&sha, got) != 0 || memcmp(got, want, 32) != 0)) {
+    ok = false; why = "checksum of what arrived is wrong: send the pack again";
+  }
+  mbedtls_sha256_free(&sha);
+
+  // The workshop can have closed during the transfer. Check again at the point of no return. Once we start
+  // replacing the single copy in flash, finish even if the workshop closes or the sender goes away.
+  if (ok && (!workshop::unlocked() || !s.accept)) { ok = false; why = "workshop locked or transfer cancelled"; }
+  const bool committing = ok;
+  if (ok) {
     s.up = U_CHECKING;
-    sha_begin(sha, ix);
+    s.checked = false; s.check_ok = false;
+    if (esp_partition_erase_range(s.part, 0, INDEX_BYTES) != ESP_OK) { ok = false; why = "could not erase the index"; }
+  }
+  for (at = INDEX_BYTES; ok && at < total; at += sizeof(buf)) {
+    if ((at - INDEX_BYTES) % Staging::BLOCK == 0) {
+      const uint32_t span = (total - at + 4095) & ~4095U;
+      const uint32_t len = span < Staging::BLOCK ? span : Staging::BLOCK;
+      if (esp_partition_erase_range(s.part, at, len) != ESP_OK) { ok = false; why = "could not erase"; break; }
+      vTaskDelay(1);
+    }
+    const uint32_t n = total - at < sizeof(buf) ? total - at : sizeof(buf);
+    memcpy(buf, stage.chunk(at - INDEX_BYTES), n);       // keep flash writes independent of PSRAM access
+    if (esp_partition_write(s.part, at, buf, n) != ESP_OK) { ok = false; why = "could not write"; break; }
+  }
+  if (ok) {
+    if (!sha_begin(sha, ix)) { ok = false; why = "could not start checking flash"; }
     for (uint32_t p = INDEX_BYTES; p < total && ok; p += sizeof(buf)) {
       const uint32_t len = total - p < sizeof(buf) ? total - p : sizeof(buf);
-      if (esp_partition_read(s.part, p, buf, len) != ESP_OK) { ok = false; why = "could not read back"; break; }
-      mbedtls_sha256_update(&sha, buf, len);
+      if (esp_partition_read(s.part, p, buf, len) != ESP_OK || mbedtls_sha256_update(&sha, buf, len) != 0) {
+        ok = false; why = "could not check what was written"; break;
+      }
       if ((p & 0xFFFF) == 0) vTaskDelay(1);
     }
-    mbedtls_sha256_finish(&sha, got); mbedtls_sha256_free(&sha);
-    if (ok && memcmp(got, want, 32) != 0) { ok = false; why = "what was written does not read back right"; }
+    if (ok && (mbedtls_sha256_finish(&sha, got) != 0 || memcmp(got, want, 32) != 0)) {
+      ok = false; why = "what was written does not read back right";
+    }
+    mbedtls_sha256_free(&sha);
   }
   if (ok && esp_partition_write(s.part, 0, first, INDEX_BYTES) != ESP_OK) { ok = false; why = "could not write the index"; }
   if (ok && (esp_partition_read(s.part, 0, buf, INDEX_BYTES) != ESP_OK || memcmp(buf, first, INDEX_BYTES) != 0)) {
@@ -301,13 +341,15 @@ inline void receive(int c) {
     esp_partition_erase_range(s.part, 0, INDEX_BYTES);          // no half-written index is left behind
   }
   if (ok) {
-    snprintf(s.up_text, sizeof(s.up_text), "new pack stored");
     ESP_LOGI("songs", "new pack stored, %lu bytes", (unsigned long) total);
     reply(c, "DONE\n");
   } else {
     fail(c, why);
   }
-  s.check_ok = ok; s.checked = true;             // the whole pack was just read back against its SHA-256 (or it failed)
+  if (committing) {                            // on a flash fault, see whether the old pack is still whole
+    s.check_ok = ok || verify_area();
+    s.checked = true;
+  }
   s.up = ok ? U_DONE : U_FAILED;
   s.accept = false;                              // one pack per switching on
   s.xfer = false;
@@ -345,13 +387,12 @@ enum Poll : uint8_t { NOTHING = 0, GRANTED, ENDED };
 // From the main loop, every pass. `playing` = a sound, a show or a game is on; `moving` = a door or gate move runs
 // or waits. GRANTED: an upload has just been allowed: the caller stops the player NOW (the songs are already closed).
 // ENDED: an upload or the start-up check has just finished and the index has been read again.
-inline uint8_t poll(uint32_t now, bool playing, bool moving) {
+inline uint8_t poll(bool playing, bool moving) {
   State &s = st();
   s.playing_now = playing;
   if (!s.task_started && s.part && s.map) { s.task_started = xTaskCreate(task, "packup", 6144, nullptr, 2, nullptr) == pdPASS; }
-  if (s.accept && !s.accept_seen) { s.accept_seen = true; s.accept_ms = now; }
-  if (!s.accept) s.accept_seen = false;
-  if (s.accept && !s.xfer && now - s.accept_ms > ACCEPT_MS) s.accept = false;
+  const bool unlocked = workshop::unlocked();
+  if (!unlocked) s.accept = false;
   // a finished check or transfer first: its index is read and the songs opened, unless another transfer has the lock
   if (s.reload) {
     s.reload = false;
@@ -360,7 +401,8 @@ inline uint8_t poll(uint32_t now, bool playing, bool moving) {
     return ENDED;
   }
   if (s.want && !s.grant && !s.refuse && !s.xfer) {
-    if (!s.accept) { s.refuse_why = "switch 'Songs: accept a new pack' is off"; s.refuse = true; }
+    if (!unlocked) { s.refuse_why = "workshop locked: hold both pads together for 5 seconds"; s.refuse = true; }
+    else if (!s.accept) { s.refuse_why = "switch 'Songs: accept a new pack' is off"; s.refuse = true; }
     else if (!s.checked) { s.refuse_why = "Parker is still checking its songs: try again in a moment"; s.refuse = true; }
     else if (playing) { s.refuse_why = "Parker is playing: stop it first"; s.refuse = true; }
     else if (moving) { s.refuse_why = "a door or the gate is moving: try again in a moment"; s.refuse = true; }
@@ -376,7 +418,7 @@ inline const char *text() {
     snprintf(b, sizeof(b), "%s a new pack: %d %%", s.up == U_CHECKING ? "checking" : "receiving", (int) (progress() * 100.0f));
     return b;
   }
-  if (!s.valid) { snprintf(b, sizeof(b), "no songs: %s", s.up == U_FAILED && s.up_text[0] ? s.up_text : (s.problem ? s.problem : "")); return b; }
+  if (!s.valid) { snprintf(b, sizeof(b), "no songs: %s", s.up == U_FAILED ? s.up_text.load() : (s.problem ? s.problem : "")); return b; }
   snprintf(b, sizeof(b), "%d songs, %.1f of %.1f MB", (int) s.ix.count, s.ix.total / 1e6, s.part->size / 1e6);
   return b;
 }

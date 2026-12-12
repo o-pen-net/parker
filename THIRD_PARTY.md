@@ -73,7 +73,9 @@ cleaned and partly redrawn by hand. Some fruit shapes were drawn by hand.
 ## ESPHome
 
 The firmware is built with ESPHome (https://esphome.io), version 2026.11.0, which `build.sh` fetches at build time as
-its Docker image `ghcr.io/esphome/esphome:2026.11.0`; it is not included in this repository. ESPHome's licence
+its Docker image
+`ghcr.io/esphome/esphome:2026.11.0@sha256:6351ae811202064bb3eb49dde982609b47acd523103a66d7b9c5c1431beea055`.
+ESPHome is not included in this repository. Its licence
 (its LICENSE file) puts its C++ runtime (the `.c`, `.cpp`, `.h`, `.hpp`, `.tcc` and `.ino` files) under GPL 3 and the
 rest, its Python code included, under MIT. The runtime is compiled into every program file, so a compiled file (for
 example `parker-<version>.bin`) is covered by GPL 3 as a whole; Parker's own code stays MIT, which GPL 3 allows.
@@ -82,9 +84,10 @@ If you hand someone a compiled file, GPL 3 asks you to make its complete corresp
 section 6 lists the accepted ways, for example a link next to the file to where the source is kept): this repository
 at the commit the file was built from, ESPHome's source at the same version
 (https://github.com/esphome/esphome/tree/2026.11.0), and the libraries that version fetches when it builds (ESP-IDF
-and its components, each under its own licence, mostly Apache 2.0), with a copy of the GPL 3 text. Building with
+and its components, each under its own licence, mostly Apache 2.0), with a copy of the [GPL 3 text](COPYING). Building with
 another ESPHome version (`ESPHOME_IMAGE`) means pointing to that version's source instead. The releases on GitHub are
-built from their tagged commit with the pinned version.
+built from their tagged commit with the pinned version. The [first release](https://github.com/o-pen-net/parker/releases/tag/v1.0.0) points
+to [the v1.0.0 source](https://github.com/o-pen-net/parker/tree/v1.0.0), including the build script and song sources.
 
 ## Software used to make the files
 

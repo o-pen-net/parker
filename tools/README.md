@@ -2,9 +2,8 @@
 
 ## Building it yourself
 
-You need Docker and Python 3. From the top folder:
+You need Docker and Python 3. For a public build, start in a clean checkout without a `secrets.yaml`.
 
-    cp secrets.yaml.example secrets.yaml     # then write your Wi-Fi name and password into it
     ./build.sh 1.0.0
 
 `build.sh` compiles `parker.yaml` with ESPHome in Docker, builds the song pack and writes two files:
@@ -13,28 +12,38 @@ You need Docker and Python 3. From the top folder:
   song pack at the offset of the "sounds" partition in `partitions/parker.csv`). Write it at 0x0 over USB.
 - `dist/parker-<version>-update.bin`: the program alone, for updates over Wi-Fi.
 
-The first compile downloads the ESP-IDF tool chain and takes a while. GitHub Actions tests and builds every push to
-`main` and every pull request, and a tag like `v1.0.0` makes a release with both files.
+The first compile downloads the ESP-IDF tool chain and takes a while. GitHub Actions tests and builds pushes to
+`main`, pull requests and version tags with read-only permissions. Only pushing a tag like `v1.0.0` runs the
+release job. It publishes these same two files with their SHA-256 in the notes and in `SHA256SUMS`. To check both
+downloads, put them beside `SHA256SUMS` and run `sha256sum -c SHA256SUMS` there.
 
-`build.sh` uses ESPHome 2026.11.0 (`ghcr.io/esphome/esphome:2026.11.0`), the version this firmware is built and tested with. To try
-another one, set `ESPHOME_IMAGE`, for example `ESPHOME_IMAGE=ghcr.io/esphome/esphome:stable ./build.sh`.
+`build.sh` and `tools/flash_usb.sh` use ESPHome 2026.11.0. Use the same image for the commands below.
 
-`secrets.yaml` is in `.gitignore`. A program built from `parker.yaml` contains your Wi-Fi password, so do not share the
-files you build. Without a `secrets.yaml`, `build.sh` makes one from the example (the release files are built this
-way): the board then cannot join a network, and about 90 seconds after it starts (ESPHome's `ap_timeout`) it opens
-its own open network "Parker". Join it with a phone, and the page that opens lets you choose your Wi-Fi; the board
-keeps that choice and uses it from then on. While nobody is on "Parker", a board that has not reached any Wi-Fi for 15
-minutes restarts and tries again.
+    IMAGE=ghcr.io/esphome/esphome:2026.11.0@sha256:6351ae811202064bb3eb49dde982609b47acd523103a66d7b9c5c1431beea055
+
+You can override `ESPHOME_IMAGE` for a local build. If there is no `secrets.yaml`, `build.sh` copies
+`secrets.yaml.example` as for a release. For a personal build you can put your own Wi-Fi details in
+`secrets.yaml`. Keep that file and both binaries private. They contain your password.
+
+After about 90 seconds without your Wi-Fi, Parker opens its own network **Parker**. Its 12-character password
+is random for each board. The eyes show it while that network is up. On a bare board, open a USB serial
+monitor on the left socket at 115200 baud. The network name and password print when setup starts.
+If you missed them, tap RESET with the monitor open and wait for setup again. Keep the serial log private.
+
+Join Parker with a phone and choose your home Wi-Fi on the setup page (`http://192.168.4.1/`). Enter your
+home password there. If Parker has no connection and nobody is on the setup network for 15 minutes, it
+restarts and tries again. On your home Wi-Fi, open the control page at `http://parker.local/` or the
+board's IP address. Parker refuses other names such as `parker.lan` with HTTP 403.
 
 The time zone is not part of the build: every board, the release files included, starts on UTC, and the control page
 sets the zone (Workshop, "Time zone"). "From the weather place", the default, takes the offset from each weather
 reply, summer time included, and keeps the last one for the next start; a fixed offset is used as it is. With no
 weather place set, the clock shows UTC.
 
-The same build by hand, without `build.sh`:
+To build by hand, start with a copy of `secrets.yaml.example` named `secrets.yaml`. Then run
 
-    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 config parker.yaml
-    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 compile parker.yaml
+    docker run --rm -v "$PWD":/config "$IMAGE" config parker.yaml
+    docker run --rm -v "$PWD":/config "$IMAGE" compile parker.yaml
     python3 tools/make_pack.py          # writes dist/songs.pack
 
 The build lands in `.esphome/build/parker/build/`: `firmware.factory.bin` for the first install, `firmware.ota.bin`
@@ -55,28 +64,48 @@ The port name depends on your computer. `flash_usb.sh` runs `esptool` from the E
 `firmware.factory.bin` at 0x0 and the song pack at 0x710000, and leaves the settings area alone. `program` and
 `songs` write only one of the two.
 
+A normal reinstall keeps Wi-Fi, the setup password, microphone choice and weather place. Before handing Parker
+on, choose **Erase everything first** in the [Parker installer](https://o-pen.net/parker/install/) and install
+the public version. A personal build still contains your credentials after an erase.
+
+If upgrading from an earlier development build, you may need to set up Wi-Fi once more. This version
+remembers the network you chose on the setup page across updates. It takes precedence over credentials in
+a personal build.
+
 ## Updates over Wi-Fi
 
-Program, from a downloaded release (`parker-<version>-update.bin`) or from `build.sh` (`dist/`):
+**Hold both pads together for 5 seconds** before sending a program or song pack. The open padlock and **OPEN**
+on the eyes mean the workshop is unlocked. It locks after 10 minutes or on restart. During that time anyone
+on your network can send songs or turn the microphone on. Use a network you trust. Anyone with the page can
+always play and switch the microphone off.
 
-    docker run --rm --network host -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 upload parker.yaml --device parker.local --file dist/parker-<version>-update.bin
+**Firmware needs an update code too.** Each unlock gives a fresh 8-character code under **OPEN** and
+prints it in the USB serial log. It works only for that unlock. Keep it private. The 12-character setup
+password is only for joining Parker's network. Neither appears on the control page.
+If Wi-Fi is restarting, wait for the code. Holding both pads again replaces the previous code.
+Keep the command history on your computer private too.
 
-The file must be inside this folder (it is the container's `/config`). Without `--file`, `upload` sends the last
-compile in `.esphome/`. If `parker.local` does not resolve, use the address your router gave the board. After an
-update, leave Parker powered for at least a minute: if the new program does not keep running, the board goes back to
-the previous one by itself. The firmware date on the control page (Workshop, under Parker's computer) shows which
-build runs; the reading "Program slot" (in Home Assistant or ESPHome's own page) changes with every update that took.
+For the first release, put `parker-1.0.0-update.bin` in `dist/`. Use the program alone for Wi-Fi updates.
+Replace `CODE` with the current update code. ESPHome 2026.11.0 accepts `--ota-password` only with a
+prebuilt upload. Leave out the YAML file.
 
-Song pack (the program must already run on the board):
+    IMAGE=ghcr.io/esphome/esphome:2026.11.0@sha256:6351ae811202064bb3eb49dde982609b47acd523103a66d7b9c5c1431beea055
+    docker run --rm --network host -v "$PWD":/config:ro "$IMAGE" upload --device parker.local --file /config/dist/parker-1.0.0-update.bin --ota-password CODE
+
+Use your own version number for another build. If `parker.local` does not resolve, use the address your router
+gave the board. Leave Parker powered for at least a minute after updating. A failed start can bring the old
+program back. Check the firmware date on the Workshop tab. In safe mode the pads cannot unlock the workshop.
+Recover over USB.
+
+To send songs, unlock again after a restart. Stop playback and let the motors finish before running
 
     python3 tools/send_pack.py parker.local dist/songs.pack
 
-Parker takes a pack only while nothing plays or moves. If the transfer breaks off, Parker has no songs until
-the pack is sent again; everything else keeps working. Do not send a program update while a pack is coming in.
-
-Neither update path has a password: anyone on your home network can send a program or a song pack. The control page
-has none either. Keep Parker on a home network you trust; an `ota:` password in `parker.yaml` protects program
-updates only.
+The board holds the new pack in memory until it arrives in full and checks against the sender's SHA-256.
+A broken transfer leaves the old songs in place. If there is too little free memory, use `tools/flash_usb.sh`
+with `songs`. Once writing starts, keep power connected and let it finish before updating the program.
+A failed flash write can leave the board without songs until you send the pack again. Only use packs you trust.
+The checksum checks the transfer. It cannot tell who sent the pack.
 
 ## Storage map
 
