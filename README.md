@@ -25,7 +25,7 @@ your phone over Wi-Fi; there's no app and no account.
 
 | | |
 |---|---|
-| Board | ESP32-S3 with two USB-C sockets, module N16R8 (16 MB flash, 8 MB PSRAM) |
+| Board | ESP32-S3 with two USB-C sockets, module N16R8 (16 MB flash, 8 MB PSRAM), 2 x 22 pins, about 63.5 x 28 mm; not Espressif's own DevKitC-1, which is a different size |
 | Doors and star gate | 2 MG90S servos |
 | Lights | WS2812B strip, 22 LEDs in four pieces |
 | Eyes | 2 SSD1306 OLED screens, 0.96 inch |
@@ -38,12 +38,17 @@ The [wiring guide](docs/wiring_guide.pdf) shows every connection, one wire per s
 
 ## Installing
 
+> **Not yet installed on hardware.** This build compiles and passes its tests on a computer, but it has not been
+> installed on a Parker yet. Treat the first install as a test: watch the start-up light, the doors and the gate, and
+> the eyes. See [docs/](docs/README.md#state-of-this-build).
+
 Download `parker-<version>.bin` from the [latest release](../../releases/latest), open the
 [Espressif web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge, plug the board's left USB-C
 socket into your computer and click **Connect**. Set the address to **0x0**, choose the file and click **Program**.
 If it won't connect, hold BOOT, tap RESET, let go of BOOT and try again.
 
-That one file holds the program and the songs. To build it yourself, see [tools/](tools/README.md).
+That one file holds the program and the songs. There is no release yet: until the first one, build the file yourself
+with `build.sh`, see [tools/](tools/README.md).
 
 ## First start
 
@@ -55,6 +60,15 @@ That one file holds the program and the songs. To build it yourself, see [tools/
 Its page is then at **http://parker.local/**: doors, lights, music shows, games, the eyes, and a page for small hands
 at `http://parker.local/#kids`. Type your town on the Workshop tab and Parker knows your weather and your time zone.
 The [user guide](docs/user_guide.pdf) goes through all of it.
+
+## Keep it on a network you trust
+
+Parker is made for a home network you trust. Its control page and its updates over Wi-Fi have no password: anyone on
+the same network can open the page, move the doors and the gate, change settings, send a new program or song pack,
+and switch on the microphone test stream (the raw microphone sound on TCP port 7777; it is off at every start). While
+Parker cannot reach your Wi-Fi it opens its own open network, **Parker**, and anyone nearby can join it. Keep Parker on
+your own home Wi-Fi, not on a shared or guest network. An update password is described in [tools/](tools/README.md);
+it does not protect the control page.
 
 ## More
 

@@ -8,7 +8,7 @@ EFFECTS = ["Door colours", "Running light", "Breathe", "Party", "Traffic light",
 SCENES = ["Off", "Round and round", "Rainbow river", "Ping pong", "Fill up", "One by one", "Up and down", "Police", "Fireworks",
           "Heartbeat", "Ocean", "Fire", "Sunrise", "Disco", "Sparkle", "Race start", "Music meter", "Shuffle",
           "(show) solid", "(show) theme round", "(show) theme sparkle", "(show) theme wave", "(show) black",
-          "(update) progress bar", "(update) done", "(update) failed"]
+          "(update) progress bar", "(update) done", "(update) failed", "(show) scored", "(game) painted by a game"]
 STRIPS = ["bays", "star", "roof star", "roof back"]
 font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13)
 def gamma(a): return (255 * (a / 255.0) ** 0.6).astype(np.uint8)       # LEDs look brighter than a screen shows them
@@ -34,6 +34,7 @@ a = b.reshape(nsc, nf, ring, 3)
 half = (nsc + 1) // 2; colw = 170 + nf * 2 + 20
 img = Image.new("RGB", (colw * 2, half * (ring * 5 + 14) + 30), (24, 24, 28)); d = ImageDraw.Draw(img)
 d.text((6, 6), "scenes, 12 s each; rows from the top: bays (far end first), star garage, roof star wing, roof back wall", fill=(200, 200, 200), font=font)
+assert len(SCENES) == nsc, f"{len(SCENES)} scene labels for {nsc} scenes: update SCENES (lights_fx.h, enum Scene)"
 for k in range(nsc):
     x0 = (k // half) * colw; y = 30 + (k % half) * (ring * 5 + 14)
     d.text((x0 + 6, y + 40), SCENES[k], fill=(230, 230, 230), font=font)

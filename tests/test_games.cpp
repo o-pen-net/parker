@@ -208,8 +208,8 @@ int main() {
   games::weather_show(now); run(3000); CHECK(seen.said.size() == 1 && seen.said[0] == games::C_W6);
   for (int k = 0; k < 8; k++) { fresh(true, false); in.weather_have = true; in.weather_kind = k; games::weather_show(now); run(3500); CHECK(lit_count() >= 1); }
 
-  printf("reviews: what a stopped, replaced or finished game must not leave behind\n");
-  fresh(true, true);                                              // G1-1: Home while the motors are busy, then Stop
+  printf("stops and hand-overs: what a stopped, replaced or finished game must not leave behind\n");
+  fresh(true, true);                                              // Home while the motors are busy, then Stop
   games::lastcar_start(now, in); run(8000);
   motor_busy = true;
   CHECK(games::lastcar_home(now, in)); step(); CHECK(games::st().pend_doors == 0 && games::st().pend_gate == 0);
@@ -220,16 +220,16 @@ int main() {
   motor_busy = true; CHECK(games::lastcar_home(now, in)); run(12000);
   CHECK(games::active() && seen.doors_close == 0);                // eyes long asleep, the game still holds its two requests
   motor_busy = false; run(200); CHECK(seen.doors_close == 1 && seen.gate_close == 1 && !games::active());
-  fresh(false, false);                                            // G2-3: a delivery's opening that never got its turn ends with it
+  fresh(false, false);                                            // a delivery's opening that never got its turn ends with it
   motor_busy = true; games::delivery_call(now, 0, in); run(1000); CHECK(games::st().pend_doors == 1);
   games::delivery_done(now); run(stage::DELIVERY_DONE_MS + 2200); CHECK(!games::active() && games::st().pend_doors < 0);
   motor_busy = false; run(3000); CHECK(seen.doors_open == 0);
   fresh(true, false);                                             // a replay asked for, then Stop
   CHECK(engine::rec().have); CHECK(games::engine_play(now, 0)); games::stop(now); step(); CHECK(seen.engine_play < 0);
-  fresh(true, false);                                             // G1-7: the gate is shut at the Home tap; opened later, it is left alone
+  fresh(true, false);                                             // the gate is shut at the Home tap; opened later, it is left alone
   games::lastcar_start(now, in); run(8000); CHECK(games::lastcar_home(now, in)); step();
   in.gate_open = true; run(3000); CHECK(seen.gate_close == 0);
-  fresh(true, false);                                             // G1-6: started while the doors are still on their way open
+  fresh(true, false);                                             // started while the doors are still on their way open
   in.doors_moving = true; games::lastcar_start(now, in); step();
   CHECK(!strcmp(games::lastcar_text(), "opening doors") && seen.doors_open == 0);
   run(400); CHECK(games::pad_doors(now, in)); step(); CHECK(seen.doors_close == 0);     // no Home during the opening
@@ -239,21 +239,21 @@ int main() {
   fresh(false, false);                                            // the doors never open: it gives up, asks for nothing more
   doors_follow = false; games::lastcar_start(now, in); run(26000); doors_follow = true;
   CHECK(!games::active() && seen.doors_open == 1 && seen.doors_close == 0);
-  fresh(true, false);                                             // G1-3: every start and end is a new owner of the pads
+  fresh(true, false);                                             // every start and end is a new owner of the pads
   { const uint32_t s0 = games::st().serial; games::lastcar_start(now, in); const uint32_t s1 = games::st().serial;
     games::lastcar_start(now, in); const uint32_t s2 = games::st().serial; games::stop(now); const uint32_t s3 = games::st().serial;
     CHECK(s0 != s1 && s1 != s2 && s2 != s3); }
-  fresh(true, false);                                             // G1-10: a game replaced by another one silences the first
+  fresh(true, false);                                             // a game replaced by another one silences the first
   games::delivery_call(now, 1, in); run(600); games::clock_show(now); step(); CHECK(seen.stop_sound == 1);
   fresh(true, false);                                             // ... but a plain stop does not send a late "stop the sound"
   games::delivery_call(now, 1, in); run(600); games::stop(now); step(); step(); CHECK(seen.stop_sound == 0);
-  fresh(true, true);                                              // G1-16: the unattended ending is dark
+  fresh(true, true);                                              // the unattended ending is dark
   games::lastcar_start(now, in); run(7200 + 600000 + 2500); CHECK(!games::active() && games::st().lights_off_after);
   fresh(true, false);                                             // the screens: a game owns them from its first picture, and hands them back
   games::lastcar_start(now, in); run(1000); CHECK(!games::st().stage_owned);          // lights only at first: the idle picture stays
   run(3500); CHECK(games::st().stage_owned);
   games::stop(now); CHECK(!games::st().stage_owned && games::st().release_stage);
-  fresh(true, false);                                             // G1-12: the engine is not started twice within 0.4 s
+  fresh(true, false);                                             // the engine is not started twice within 0.4 s
   CHECK(games::engine_play(now, 0)); step(); CHECK(!games::engine_play(now, 1)); run(500); CHECK(games::engine_play(now, 1));
 
   printf("animals: a call, the sound and the name on time, again, next, guess and reveal, the pads, all four strips in the toy colour\n");
@@ -316,7 +316,7 @@ int main() {
   { uint64_t seen_bag = 0; for (int k = 0; k < 18; k++) { games::animals_next(now); run(zoo::EXIT_MS + 60); CHECK(games::THING_GROUP[games::st().animal] == 1); seen_bag |= 1ull << games::st().animal; }
     CHECK(__builtin_popcountll(seen_bag) >= 17); }                  // a round of fruits shows them all and never an animal
   games::animals_guess(now); run(zoo::EXIT_MS + 100); CHECK(games::THING_GROUP[games::st().animal] == 0);
-  run(1500); games::animals_next(now); run(200);             // review T1-7: a clue that leaves does not show its thing's colour
+  run(1500); games::animals_next(now); run(200);             // a clue that leaves does not show its thing's colour
   { const esphome::Color c = fx::game().px[fx::BAYS][0]; CHECK(c.r > c.g && c.g > c.b && c.b > 0); }   // still the neutral warm white
   run(zoo::EXIT_MS);
   { const uint8_t was = games::st().animal_next; games::animals_call(now, 36); step(); CHECK(games::st().animal_next == was); }      // a number that is no thing is ignored

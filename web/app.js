@@ -399,7 +399,7 @@ function computer() {
 const fw = txt(FW), w = num(WIFI), t = num(TEMP), mem = num(MEM), rs = txt(RESTART), bf = num(BIGF), bs = num(BIGS);
 const cell = (id, label, v, cls = "") => has(id) ? `<div class="${cls}"><small>${label}</small><b>${v}</b></div>` : "";
 const cells = cell(UP, "Running for", `<span id="upTime"></span>`) + cell(TEMP, "Board", t == null ? "-" : M.round(t) + " °C") +
-cell(WIFI, "WiFi", w == null ? "-" : `${w >= -55 ? "Strong" : w >= -67 ? "Good" : w >= -75 ? "Weak" : "Very weak"} <small>${M.round(w)} dBm</small>`) +
+cell(WIFI, "Wi-Fi", w == null ? "-" : `${w >= -55 ? "Strong" : w >= -67 ? "Good" : w >= -75 ? "Weak" : "Very weak"} <small>${M.round(w)} dBm</small>`) +
 cell(MEM, "Working memory, built in", mem == null ? "-" : M.round(mem / 1024) + " kB free") +
 cell(BIGF, "Working memory, extra", bf == null ? "--" : size(bf) + ` free${bs ? ` <small>of ${size(bs)}</small>` : ""}`) + cell(GTIME, "Parker time", esc(cap(txt(GTIME)))) +
 SCREENS.map((id, i) => cell(id, "Screen " + (i + 1), `${isOn(id) ? "Found" : "Not found"} <small>GPIO ${i ? "13, 14" : "8, 9"}</small>`, isOn(id) ? "" : "warn")).join("");
@@ -448,17 +448,17 @@ function shows() {
 const btn = has("button/" + MEASURE), d = num(DELAY);
 if (!has(LSHOW) && !btn && !has(DELAY) && !has(FALLBACK)) return "";
 return fold("showsFold", "Shows", (has(LSHOW) ? `<div class="railRow"><span id="lshowLabel"><b>Light show opens doors and gate first</b><small>So the lights inside can be seen.</small></span>${sw2("lshow", isOn(LSHOW), "lshowLabel")}</div>` : "") +
-(btn || has(DELAY) ? `<h3>Sound delay</h3><p class="note">Plays five short tones and listens for them, so the lights keep time with the music. Takes about 8 s.</p>` : "") +
+(btn || has(DELAY) ? `<h3>Sound delay</h3><p class="note">Plays five short tones and listens for them: how long the speaker takes to sound. A check only: the shows keep time with the music by themselves. Takes about 8 s.</p>` : "") +
 (btn ? key("measure", "measure", measuring ? "Measuring" : "Measure sound delay", measuring ? `disabled aria-busy="true"` : "") : "") +
 (has(DELAY) ? `<div class="sensorLine">Measured <b>${d == null || d < 0 ? "Not yet, or not heard" : M.round(d) + " ms"}</b></div>` : "") +
-(has(FALLBACK) ? `<div class="sensorLine">Used when nothing is measured <b>${fmt(num(FALLBACK), "ms")}</b></div>` : ""));
+(has(FALLBACK) ? `<div class="sensorLine">Kept value <b>${fmt(num(FALLBACK), "ms")}</b></div>` : ""));
 }
 function voice() {
 if (![VOICE, WORDS, HEARD, MICSW].some(has)) return "";
 const on = !has(VOICE) || isOn(VOICE), ear = on && isOn(E.listen) && !micOff();
 const words = (txt(WORDS) || "").split("|").map(p => { const i = p.indexOf("="); return i < 0 ? [p.trim(), ""] : [p.slice(0, i).trim(), p.slice(i + 1).trim()]; }).filter(w => w[0]);
 return `<div class="voicePlate"><div class="railRow"><h2 id="voiceLabel">${has(VOICE) ? "Voice" : "Microphone"}</h2>${has(VOICE) ? sw2("voice", on, "voiceLabel") : ""}</div>
-${has(MICSW) ? swRow("micsw", isOn(MICSW), "Microphone", "Off: Parker hears nothing. No voice commands, no engine recording.") : ""}
+${has(MICSW) ? swRow("micsw", isOn(MICSW), "Microphone", `Off: Parker hears nothing. ${has(VOICE) ? "No voice commands, no" : "No"} engine recording.`) : ""}
 ${has(VOICE) ? `<p class="ear${ear ? " live" : ""}">${micOff() ? "The microphone is off." : !on ? "Voice commands are off." : !has(E.listen) ? "It stops listening while music or a show plays." : ear ? "Listening now." :
 player() ? "Paused while music or a show plays." : "Not listening right now. It pauses while music or a show plays."}</p>` : ""}${has(HEARD) ? `<p class="heard">Last heard <b id="heard"></b></p>` : ""}</div>` +
 (words.length ? `<h3 class="checks">Words it knows<small>Say one clearly, in English, from about a metre away.</small></h3><ul class="words">${words.map(w => `<li><b>Say “${esc(w[0])}”</b><small>${esc(w[1])}</small></li>`).join("")}</ul>` : "");
@@ -468,8 +468,8 @@ const c = range(E.count), w = range(E.wait);
 return computer() + storage() + (logs.length ? fold("logFold", "Log", `<div class="railRow"><small id="logNote"></small>${key("hold", "hold", "Hold", `role="switch" aria-checked="${!!held}"`)}</div><pre id="log" tabindex="0" aria-label="Parker log"></pre>`) : "") +
 shows() + wxPlace() + tzPlace() + `<div class="micPlate"><div class="railRow"><h2>Microphone</h2><span class="micSlots" aria-hidden=true>ııı</span></div>
 <div class="meter" aria-hidden=true><i id="levelBar"></i><b id="peakMark"></b></div>
-<div class="meterRead"><span>Level <b id="level"></b></span><span>Peak <b id="peak"></b></span></div>${micOff() ? `<p class="note">The microphone is off (Sound, Voice).</p>` : ""}</div>
-<div class="sensorLine">Listening for words <b id="listen"></b></div>
+<div class="meterRead"><span>Level <b id="level"></b></span><span>Peak <b id="peak"></b></span></div>${micOff() ? `<p class="note">The microphone is off (Sound tab).</p>` : ""}</div>
+${has(E.listen) ? `<div class="sensorLine">Listening for words <b id="listen"></b></div>` : ""}
 <div class="pads"><div><i class="padIcon" aria-hidden=true>▲</i>Door pad<b id="padD"></b></div><div><i class="padIcon" aria-hidden=true>★</i>Star pad<b id="padG"></b></div></div>
 ${key("assign", "assign", `First screen is the left eye <b>${isOn(E.left) ? "On" : "Off"}</b>`, pressed(isOn(E.left)) + (has(E.left) ? "" : " disabled"))}
 ${fold("cycleBox", "Door test", `<div class="testInputs"><label>Cycles to run<input id="count" type="number" step="${c.step || 1}" min="${c.min}" max="${c.max}" required value="${num(E.count) ?? ""}"></label>
@@ -983,7 +983,7 @@ $("levelBar").style.width = (lv == null ? 0 : M.max(0, M.min(100, (lv + 60) / 60
 $("peakMark").style.left = (pk == null ? 0 : M.max(0, M.min(99, (pk + 60) / 60 * 100))) + "%";
 $("peakMark").style.visibility = pk == null ? "hidden" : "";
 const said = (id, a, b) => has(id) ? (isOn(id) ? a : b) : "-";
-$("listen").textContent = said(E.listen, "On", "Off");
+if ($("listen")) $("listen").textContent = said(E.listen, "On", "Off");
 $("padD").textContent = said(E.padD, "Pressed", "Released"); $("padG").textContent = said(E.padG, "Pressed", "Released");
 const done = num(E.done);
 $("done").textContent = fmt(done) + (test ? " of " + test.total : "");
@@ -1306,9 +1306,9 @@ open(h) {
 const es = new EventSource("/events");
 es.onopen = h.open; es.onerror = h.error;
 for (const k of ["ping", "state", "log"]) es.addEventListener(k, e => h.msg(k, e.data));
-// Parker sometimes loses a message on this stream (measured on the real one, 2026-12-06: the doors opened and
-// the page never heard, so it went on offering "Open" and could not close them). The doors and the gate are
-// therefore also asked for directly: every 5 s, and shortly after every command.
+// A message on this stream can get lost (the doors open and the page never hears it, so it goes on offering
+// "Open" and cannot close them). The doors and the gate are therefore also asked for directly: every 5 s, and
+// shortly after every command.
 const ask = () => { for (const id of [E.doors, E.gate]) fetch(url(id, "").replace(/\/$/, "")).then(r => r.ok ? r.text() : "").then(t => { if (t && t[0] === "{") h.msg("asked", t); }).catch(() => {}); };
 const iv = setInterval(ask, 5000); T.ask = ask;
 return { close: () => { es.close(); clearInterval(iv); T.ask = null; } };

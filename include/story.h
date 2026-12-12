@@ -104,7 +104,7 @@ STORY_KEEP inline void put8_at(Display &it, int pos, uint8_t v, bool on, int dx,
   for (int k = 0; k < 8; k++)
     if ((v & (0x80 >> k)) && x0 + k >= 0 && x0 + k < W) it.draw_pixel_at(x0 + k, y, on ? COLOR_ON : COLOR_OFF);
 }
-// a plate drawn moved by (dx, dy) px (a set sliding in, settling, parting leaves); added 2026-12-06 (part 3)
+// a plate drawn moved by (dx, dy) px (a set sliding in, settling, parting leaves)
 STORY_KEEP inline void plate_at(Pen &p, const Plate &pl, int dx, int dy, bool on = true) {
   if (!pl.d) return;
   if (!dx && !dy) {
@@ -167,7 +167,7 @@ struct Fx {
   bool mir = false;              // mirrored left-right inside the canvas
   float sy = 1.0f;               // squash (< 1) or stretch (> 1), the canvas bottom stays put
   uint8_t zoom = 1;              // integer enlargement (close-ups), from the canvas top-left
-  float zoomf = 0;               // if > 0: any enlargement (a push-in), used instead of zoom; added 2026-12-07
+  float zoomf = 0;               // if > 0: any enlargement (a push-in), used instead of zoom
   uint8_t look = FULL;
   const Breath *br = nullptr;
   int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;   // clip box on the panel (a kennel door, a curtain)

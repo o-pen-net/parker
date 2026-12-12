@@ -322,7 +322,7 @@ STORY_KEEP inline void body(Pen &p, float drop, int cy, float sy) {
 }
 
 // ---------------------------------------------------------------- the trolley jack
-// Inboard, under the middle of the tub (review 1: a wheel-sized patch of black round the bare peg). Its long
+// Inboard, under the middle of the tub (it covers what would be a wheel-sized patch of black round the bare peg). Its long
 // handle slides out to the left when the chick hops on it (11.71) and is put away again before the wide at 32.
 static const float JACK_PX = 97, JACK_PY = 48;     // the pivot where the handle and the lifting arm meet
 static const float HANDLE_L = 50.2f, HANDLE_A0 = -2.921f;   // to the handle's tip (48, 37)

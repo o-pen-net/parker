@@ -9,9 +9,9 @@
 //
 // Every sound on this garage reaches the amplifier at 44.1 kHz: the player does not convert rates (it switches the
 // amplifier's clock to the file's rate), the amplifier does not accept 11.025 or 22.05 kHz, and the shows' clock
-// counts in 44.1 kHz frames (review 2026-12-05, G1-11). So each playback is rendered here, from the 16 kHz take to a
+// counts in 44.1 kHz frames. So each playback is rendered here, from the 16 kHz take to a
 // 44.1 kHz WAV, at the vehicle's speed: as recorded, 0.75 x (a lorry: slower and lower) or 1.35 x (a scooter).
-// Two output buffers take turns, so the one the player may still be reading is never the one being written (G1-12).
+// Two output buffers take turns, so the one the player may still be reading is never the one being written.
 //
 // The take lives in memory only: it is gone after a restart or a power cut.
 #pragma once
@@ -33,7 +33,7 @@ static const uint32_t QUIET_END_MS = 450;       // this long quiet after a sound
 static const int ENV_HZ = 50;                   // loudness curve of the take, for the lights and the screens
 static const int ENV_N = MAX_MS * ENV_HZ / 1000;
 static const float PEAK_OUT = 0.319f;           // full scale = 1; the garage's stored sounds peak at about -9.9 dBFS
-                                                // (9 dB more than before 2026-12-06: the room for the volume boost)
+                                                // (9 dB over the level they were made at: the room for the volume boost)
 static const int OUT_RATE = 44100;              // what the amplifier is always given
 
 static const float LOUD = 0.22f;                           // level that counts as "someone is making a sound" in a quiet room;
@@ -201,7 +201,7 @@ inline void tick(uint32_t now, bool sound_busy) {
       if ((int32_t) (now - r.t0) >= (int32_t) READY_MS) {
         r.n = 0; r.heard = false; r.last_loud_ms = now;
         // the room just before the take. Not capped: in a room so loud that nothing can stand out of it (a vacuum
-        // cleaner beside the garage) no take is saved (review G1-14, second round)
+        // cleaner beside the garage) no take is saved
         r.loud_line = r.slow + 0.15f > LOUD ? r.slow + 0.15f : LOUD;
         r.capturing = true;
         r.state = LISTEN; r.t0 = now;
@@ -209,7 +209,7 @@ inline void tick(uint32_t now, bool sound_busy) {
       break;
     case LISTEN: {
       // signed: the microphone task stamps last_loud_ms with its own reading of the clock, which can be a
-      // millisecond ahead of this loop's `now`; unsigned, that read as 49 days of quiet (review G1-13)
+      // millisecond ahead of this loop's `now`; unsigned, that read as 49 days of quiet
       const bool full = r.n >= MAXN || (int32_t) (now - r.t0) >= MAX_MS + 200;
       const bool ended = r.heard && (int32_t) (now - r.last_loud_ms) >= (int32_t) QUIET_END_MS;
       if (full || ended) { r.capturing = false; r.t_stop = now; r.state = WORKING; }
@@ -217,7 +217,7 @@ inline void tick(uint32_t now, bool sound_busy) {
     }
     case WORKING:
       if ((int32_t) (now - r.t_stop) < 120 || sound_busy) break;      // let the microphone task finish its last piece
-      // only a take in which a sound stood out of the room: steady room noise is not an engine (review G1-14)
+      // only a take in which a sound stood out of the room: steady room noise is not an engine
       r.state = (r.heard && finish()) ? SAVED : TOO_QUIET;
       r.t0 = now;
       break;
@@ -227,7 +227,7 @@ inline void tick(uint32_t now, bool sound_busy) {
 
 // The finished take as a sound the player can play, rendered at this vehicle's speed. A long take as a lorry is
 // 235,000 samples: done in one go it would hold the main loop (lights, motor steps) for a tenth of a second, so it
-// is done in pieces: render_start() once, then render_step() on every pass until it returns the sound (G2-9).
+// is done in pieces: render_start() once, then render_step() on every pass until it returns the sound.
 inline bool render_start(int variant) {
   Rec &r = rec();
   if (!r.have || !r.take || !r.wav[0] || !r.wav[1]) return false;

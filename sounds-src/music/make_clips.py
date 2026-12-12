@@ -30,7 +30,7 @@ def measure(args):
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *args, "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
     tail = r[r.rfind("Summary:"):]
     return float(re.search(r"I:\s+(-?[\d.]+) LUFS", tail).group(1)), float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", tail).group(1))
-# The level found right on the prototype's amplifier was -40.2 LUFS, peak -23.9 dBFS; every track is 5 dB above that
+# The reference level, chosen by ear on Parker's amplifier and speaker: -40.2 LUFS, peak -23.9 dBFS; every track is 5 dB above that
 # (the test beeps stay where they were).
 ref_i, ref_p = -40.2 + 5.0, -23.9 + 5.0
 print(f"target: {ref_i:.1f} LUFS, peak at most {ref_p:.1f} dBFS")
@@ -56,7 +56,7 @@ for key, (src, a, d, fi, fo) in CLIPS.items():
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-af", f"volume={gain:.2f}dB", "-ac", "1", "-ar", "44100",
                     "-c:a", "libmp3lame", "-b:a", "80k", "-map_metadata", "-1", "-id3v2_version", "0", "-write_xing", "0", str(dst)], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(dst), "-ac", "1", "-ar", "22050", str(WAV / f"{key}.wav")], check=True)
-    # The volume boost (2026-12-06): every stored sound is 9 dB louder than the level worked out above, and the volume
+    # The volume boost: every stored sound is 9 dB louder than the level worked out above, and the volume
     # scale in the firmware is shifted by the same 9 dB (sound_volume.h, volume_for). Done without re-encoding, by
     # rewriting the MP3's own gain numbers: 6 steps of 1.5 dB (container parker-audio:local, see audio_tools/).
     subprocess.run(["docker", "run", "--rm", "-u", f"{__import__('os').getuid()}:{__import__('os').getgid()}", "-v", f"{OUT}:/s", "parker-audio:local",

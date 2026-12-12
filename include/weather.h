@@ -83,7 +83,7 @@ inline bool parse(const char *body, Info &o) {
   float t, c, d, w, hi, lo;
   if (!num_after(cur, "\"temperature_2m\"", t) || !num_after(cur, "\"weather_code\"", c) || !num_after(cur, "\"is_day\"", d)) return false;
   if (!num_after(cur, "\"wind_speed_10m\"", w)) w = 0;
-  // today's high and low come last in the answer: without them the answer was cut off, and is refused (G2-13)
+  // today's high and low come last in the answer: without them the answer was cut off, and is refused
   if (!num_after(day, "\"temperature_2m_max\"", hi) || !num_after(day, "\"temperature_2m_min\"", lo)) return false;
   if (t < -80 || t > 70) return false;
   o.has_offset = clockzone::offset_of(body, o.utc_offset, o.zone, sizeof(o.zone));
@@ -136,13 +136,13 @@ inline void tick(uint32_t now, float lat, float lon, bool wifi, bool quiet) {
   const bool moved = std::fabs(lat - j.lat) > 0.005f || std::fabs(lon - j.lon) > 0.005f;
   if (j.done) {                                        // the task has finished (it wrote `fresh` before setting `done`)
     j.done = false;
-    // an answer for a place that has been changed meanwhile is dropped, not shown (review G1-17)
+    // an answer for a place that has been changed meanwhile is dropped, not shown
     if (j.ok && !moved) { info() = j.fresh; info().at_ms = now; j.fails = 0; j.next_ms = now + 20 * 60000; }
     else if (moved) j.next_ms = now;                   // not a failure: the new place is asked for at once (the page
-                                                       // sets the two numbers one after the other; seen on the garage)
+                                                       // sets the two numbers one after the other)
     else { j.fails++; j.next_ms = now + (j.fails < 5 ? 2 : 20) * 60000; }
   }
-  // three hours old is no longer "now": checked before anything else, so it also holds while the WiFi is away (G1-18)
+  // three hours old is no longer "now": checked before anything else, so it also holds while the Wi-Fi is away
   if (info().have && (int32_t) (now - info().at_ms) > 3 * 3600000) info().have = false;
   if (!place_set(lat, lon) || moved) info().have = false;      // the report of another place is never shown, also while a request runs
   if (j.running) return;                               // one request at a time; its answer is dealt with above

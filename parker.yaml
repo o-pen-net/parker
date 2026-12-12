@@ -31,8 +31,8 @@ esphome:
     - include/stage.h                  # the screens in the games: clock, weather, engine, last car home, deliveries
     - include/zoo_art.h                # stored pictures of the twelve animals
     - include/zoo.h                    # the screens in the Animals game
-    # the twelve fruits (2026-12-06): zoo.h itself includes zoo_fruit.h at its end; listed here, after it, so the files are copied into the build
-    - include/zoo_fruit_art.h          # the twelve fruits' stored pictures (2026-12-06)
+    # the twelve fruits: zoo.h itself includes zoo_fruit.h at its end; listed here, after it, so the files are copied into the build
+    - include/zoo_fruit_art.h          # the twelve fruits' stored pictures
     - include/zoo_fruit.h              # the twelve fruits: things 12 to 23 of the animals game
     - include/zoo_more_art.h           # the second helping (things 24 to 35): stored pictures
     - include/zoo_more.h               # six more animals and six more fruits; zoo_fruit.h includes it at its end
@@ -51,12 +51,12 @@ esphome:
     - include/story_tell_art.h
     - include/story_tell.h
     - include/games.h                  # the games' director: stages, lights, what each asks of doors, gate and sound
-    - include/sound_pack.h             # the songs' own storage area: finds the songs, receives a new pack over WiFi
+    - include/sound_pack.h             # the songs' own storage area: finds the songs, receives a new pack over Wi-Fi
     - include/sound_volume.h           # the volume setting as the player's own volume
   on_boot:
     # First, before any part has been set up: hook the microphone's samples. Doing this later, with the microphone
-    # already running on its own task (as it was since 2026-11-27), can crash at start-up: the list of hooks is
-    # rebuilt while that task is walking it (review 2026-12-05).
+    # already running on its own task, can crash at start-up: the list of hooks is rebuilt while that task is
+    # walking it.
     - priority: 900
       then:
         - lambda: 'pack::begin();'                # the songs area (sound_pack.h)
@@ -70,17 +70,16 @@ esphome:
         - media_player.speaker.play_on_device_media_file:
             media_file: snd_silence
             announcement: true
-        # review A1 (2026-12-06): with "Microphone" off the loudness meter is stopped here, about a second after the
-        # start, not only after the doors and the gate have closed (it was running for those seconds before)
+        # with "Microphone" off the loudness meter is stopped here, about a second after the start, not only after
+        # the doors and the gate have closed
         - lambda: 'if (!id(mic_on)) id(mic_level).stop();'
         - lambda: 'id(ota_running).publish_state(false);'
         - script.execute: boot_hello     # the bay strip shows that the garage has just started, and why
         - delay: 1s
         - lambda: 'id(doors_level) = id(doors_closed_pos).state / 100.0f; id(gate_level) = id(gate_shut_pos).state / 100.0f;'
-        # One motor after the other (2026-12-06): both starting in the same instant is the heaviest moment for the
-        # supply; on a weak one (a computer's USB port) the board restarted right here, and an update that restarts
-        # in its first minute is thrown away. The doors close and finish (their hold and ease-off included), then
-        # the gate. Only this order at start-up changed; the two scripts and their settings are as they were.
+        # One motor after the other: both starting in the same instant is the heaviest moment for the supply; on a
+        # weak one (a computer's USB port) the board can restart right here, and an update that restarts in its
+        # first minute is thrown away. The doors close and finish (their hold and ease-off included), then the gate.
         - script.execute: { id: doors_move, open: false }
         - script.wait: doors_move
         - script.execute: { id: gate_move, open: false }
@@ -100,7 +99,7 @@ esphome:
 esp32:
   board: esp32-s3-devkitc-1
   flash_size: 16MB
-  partitions: partitions/parker.csv     # two 3.5 MiB program slots and one 8.5 MiB area for the songs (2026-12-06)
+  partitions: partitions/parker.csv     # two 3.5 MiB program slots and one 8.5 MiB area for the songs
   framework:
     type: esp-idf
 
@@ -109,7 +108,7 @@ psram:
   speed: 80MHz
 
 # The log goes out of the board's serial socket (the one with the USB-to-serial chip), not the chip's own USB:
-# on the prototype's board only that socket still works, and the browser installer reads its log there.
+# that is the socket the install instructions use, and the browser installer reads its log there.
 logger:
   hardware_uart: UART0
 
@@ -141,8 +140,8 @@ ota:
   - platform: esphome
     on_begin:
       - lambda: |-
-          // did the update cut a move or a show short? Only then does a failed update shut things afterwards (G1-5)
-          if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // review T1-6
+          // did the update cut a move or a show short? Only then does a failed update shut things afterwards
+          if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // also a story's picture
           id(ota_cut_doors) = id(doors_move).is_running();
           id(ota_cut_gate) = id(gate_move).is_running() || (shows::gate().engaged && !shows::gate().resting);
           id(ota_cut_test) = id(doors_test).is_running();
@@ -186,18 +185,18 @@ ota:
           fx::live().scene = fx::S_INSTALL_OK;
           light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
           for (auto *l : strips) { delay(40); l->loop(); }
-          // Green for half a second, then dark BEFORE the restart (2026-12-06). LEDs keep the last colour they were
-          // sent right through a restart: 22 of them lit while the WiFi starts up and the motors are powered was
-          // enough to dip a weak supply (a computer's USB port), and an update whose first start ends in a restart
-          // is thrown away. Seen twice on the prototype. The green start-up light still says "restarted after an update".
+          // Green for half a second, then dark BEFORE the restart. LEDs keep the last colour they were sent right
+          // through a restart: 22 of them lit while the Wi-Fi starts up and the motors are powered can dip a weak
+          // supply (a computer's USB port), and an update whose first start ends in a restart is thrown away. The
+          // green start-up light still says "restarted after an update".
           delay(500);
           fx::live().scene = fx::S_BLACK;
           for (int k = 0; k < 2; k++) for (auto *l : strips) { delay(20); l->loop(); }
     on_error:
       - lambda: |-
           // After a failed update that cut a move or a show short: shut what stood open. A motor that was cut off in the
-          // middle of a move counts as open, wherever its script had got to, so it is closed for certain (G2-7). The
-          // note is used once: an update that fails before it has begun must not act on an older one (G2-5).
+          // middle of a move counts as open, wherever its script had got to, so it is closed for certain. The
+          // note is used once: an update that fails before it has begun must not act on an older one.
           if (id(ota_cut_doors)) id(doors_are_open) = true;
           if (id(ota_cut_gate)) id(gate_is_open) = true;
           if (id(ota_cut_a_move)) shows::close_all();            // a show: both
@@ -248,7 +247,7 @@ globals:
   - { id: doors_sweep, type: bool, restore_value: no, initial_value: "false" }   # this move is a sweep, not jumps
   - { id: doors_test_done, type: int, restore_value: no, initial_value: "0" }
   - { id: ota_cut_a_move, type: bool, restore_value: no, initial_value: "false" }
-  # which game had the touch pads when a finger went down (0 = none): a tap counts for that owner only (G1-3)
+  # which game had the touch pads when a finger went down (0 = none): a tap counts for that owner only
   - { id: pad_doors_owner, type: uint32_t, restore_value: no, initial_value: "0" }
   - { id: pad_star_owner, type: uint32_t, restore_value: no, initial_value: "0" }
   - { id: ota_cut_doors, type: bool, restore_value: no, initial_value: "false" }
@@ -274,7 +273,7 @@ globals:
 
 # Voice commands (EXPERIMENTAL, off by default): the word listener and its four phrases are in voice_commands.yaml,
 # which is left out of the build unless the line below is uncommented. It needs your own word models in
-# voice_models/ (see docs/README.md, "Experimental"). The listener crashed the prototype three times in one day.
+# voice_models/ (see docs/README.md, "Experimental"). The listener has crashed the board; the cause is not known.
 #packages:
 #  voice: !include include/voice_commands.yaml
 
@@ -425,8 +424,9 @@ number:
     initial_value: 100
     restore_value: true
     optimistic: true
-  # How long after "play" the speaker is really heard. The show clock starts this much later, so lights meant for a
-  # note land on it. "Setup: measure sound delay" finds it with the microphone and writes it here.
+  # How long after "play" the speaker is really heard: "Setup: measure sound delay" finds it with the microphone
+  # and writes it here. Kept for reference only: the shows follow the music's own clock (audio_clock.h), which
+  # already includes this delay, so they do not read it.
   - platform: template
     id: show_sound_delay
     name: "Setup: show sound delay (ms)"
@@ -488,10 +488,10 @@ number:
     name: "Setup: sound volume (%)"
     icon: "mdi:volume-medium"
     min_value: 0
-    # Volume boost (settings over 100 %). The player can
-    # only turn sound down, so on that day every stored sound was raised by 9 dB (they had 19 dB of room) and this
-    # scale was shifted by the same 9 dB: 100 % sounds as it did before, 120 % is 9 dB louder than the old maximum.
-    # One step of 5 % is about 2.5 dB (the player's scale is 49 dB from 0 to 1): see volume_for() in voice_msg.h.
+    # Volume boost (settings over 100 %). The player can only turn sound down, so every stored sound is raised by
+    # 9 dB (they had 19 dB of room) and this scale is shifted by the same 9 dB: 100 % sounds as loud as the sounds
+    # were made for, 120 % is 9 dB louder. One step of 5 % is about 2.5 dB (the player's scale is 49 dB from 0
+    # to 1): see volume_for() in sound_volume.h.
     max_value: 120
     step: 5
     initial_value: 70
@@ -695,7 +695,7 @@ script:
           id(show_track) = (int) id(music_track).active_index().value_or(0);
           shows::stop();
           eyeshow::set_act(eyeshow::NONE, millis());         // whatever the last show left on the screens
-          if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // also a story's picture (review T1-6)
+          if (id(show_has_zoo)) { zoo::off(); id(show_has_zoo) = false; } id(show_tell) = false;      // also a story's picture
       - if:
           condition: { lambda: "return id(show_track) < 0 || id(show_track) >= shows::N_SHOWS || shows::SHOWS[id(show_track)].n_cues == 0;" }
           then:
@@ -707,12 +707,12 @@ script:
             - lambda: 'audioclock::reset();'
             - script.execute: { id: play_track, n: !lambda "return id(show_track);" }
             # The show starts when the first sound has really been played, and from then on follows the music's own
-            # clock (the show player keeps it in step). If the amp reports nothing within 1.5 s, it starts on the
-            # old fixed wait instead.
+            # clock (the show player keeps it in step). If the amp reports nothing within 1.5 s, there is no show
+            # (below).
             - wait_until:
                 condition: { lambda: "return audioclock::started();" }
                 timeout: 1500ms
-            - if:                 # no sound came out: no show (review of the storage split, P1-4)
+            - if:                 # no sound came out: no show
                 condition: { lambda: "return !audioclock::started();" }
                 then:
                   - lambda: |-
@@ -785,7 +785,7 @@ script:
       - lambda: 'syncprobe::disarm();'
       - lambda: 'if (shows::running()) shows::motors().session = true;'   # a show has the eyes
       # a light show is stopped without moving anything: also in its first second and a half, while it waits for the
-      # music to start (noted here, before the script that waits is stopped: review 2026-12-05, G2-4)
+      # music to start (noted here, before the script that waits is stopped)
       - lambda: 'id(stop_quiet) = id(show_light_only) && (shows::running() || id(music_show).is_running());'
       - script.stop: music_show
       - lambda: |-
@@ -940,8 +940,8 @@ switch:
     id: mic_switch
     name: "Microphone"
     icon: "mdi:microphone-off"
-    # ON unless it was switched off (found on the garage, 2026-12-06: without this line a switch comes up "off" at
-    # the first start and runs its turn-off action, so the microphone was off after the flash). At every start the
+    # ON unless it was switched off (without this line a switch comes up "off" at the first start and runs its
+    # turn-off action, so the microphone would be off after the first install). At every start the
     # switch itself runs the action of its remembered state; the parts that are not set up yet are left alone then
     # (the loudness meter starts by itself, and on_boot stops it again if the microphone is to be off).
     restore_mode: RESTORE_DEFAULT_ON
@@ -959,8 +959,8 @@ switch:
           syncprobe::disarm(); id(sync_measure).stop();
           id(mic_level).stop();
           audiotap::enabled = false;
-      # review A1: "off" is written to the chip at once (settings are otherwise written once a minute, so pulling the
-      # plug right after switching off brought the microphone back on)
+      # "off" is written to the chip at once (settings are otherwise written once a minute, so pulling the plug
+      # right after switching off would bring the microphone back on)
       - delay: 1s
       - lambda: 'if (!id(mic_on)) global_preferences->sync();'
   - platform: template
@@ -1031,7 +1031,7 @@ switch:
       - script.execute: { id: gate_move, open: false }
 
 button:
-  # 2026-12-06: writes the kept record of the last program crash to the log (see boot_info.h); changes nothing
+  # writes the kept record of the last program crash to the log (see boot_info.h); changes nothing
   - platform: template
     name: "Setup: print last crash"
     entity_category: diagnostic
@@ -1109,9 +1109,9 @@ button:
     icon: "mdi:stop-circle-outline"
     web_server: { sorting_group_id: sg_garage, sorting_weight: 8 }
     on_press:
-      # Three cases. A show is on (or is still closing up): stopped as before, doors and gate shut. A game is on: it
-      # ends at once, its sound too, and nothing moves. Neither: only the sound stops; Stop never closes anything by
-      # itself (a second press after a game used to shut the doors: review 2026-12-05, G1-2).
+      # Three cases. A show is on (or is still closing up): it stops, doors and gate shut. A game is on: it ends at
+      # once, its sound too, and nothing moves. Neither: only the sound stops; Stop never closes anything by itself
+      # (so a second press after a game does not shut the doors).
       - if:
           condition: { lambda: "return shows::running() || id(music_show).is_running() || shows::motors().session;" }
           then:
@@ -1635,7 +1635,7 @@ text_sensor:
       const uint32_t slot = 3670016, slot_used = 2250011;
       char b[48];
       snprintf(b, sizeof(b), "total=%u;used=%u;", (unsigned) (slot + pack::area()), (unsigned) (slot_used + pack::used()));
-      std::string s = std::string(b) + "Program=1603159;Page=49307;Voice words=0;Test sounds=136678;Game voices=460867";
+      std::string s = std::string(b) + "Program=1603121;Page=49345;Voice words=0;Test sounds=136678;Game voices=460867";
       for (int i = 0; i < shows::N_SHOWS; i++) {
         const uint32_t n = pack::length(shows::TRACK_KEY[i]);
         if (n) { snprintf(b, sizeof(b), "=%u", (unsigned) n); s += std::string(";Track: ") + TITLE[i] + b; }
@@ -1643,7 +1643,7 @@ text_sensor:
       return s;
     # <<< storage map
   - platform: template
-    name: "Program slot"                  # which of the two program slots runs (app0 or app1); it changes with every update over WiFi that took
+    name: "Program slot"                  # which of the two program slots runs (app0 or app1); it changes with every update over Wi-Fi that took
     icon: "mdi:chip"
     entity_category: diagnostic
     update_interval: 60s
@@ -1770,14 +1770,15 @@ speaker:
     bits_per_sample: 32bit       # 16-bit frames came out scrambled on this clone amp (loud and harsh at any level; cf. esphome#20095)
     # A faint crackling from the speaker whenever nothing plays, none while music plays and none
     # during an update. Half a second after a sound the driver used to give the amp's three lines back: undriven,
-    # they pick up whatever switches nearby (screens, lights, WiFi) and the amp turns that into crackle. With
+    # they pick up whatever switches nearby (screens, lights, Wi-Fi) and the amp turns that into crackle. With
     # keep_alive the lines stay driven (clocks stopped, held steady) between sounds. A silent clip is played at
     # start-up (on_boot) so this also holds before the first real sound.
     keep_alive: true
 
 # Sound: one path, player -> amp. Beeps are short files like everything else, so one volume setting covers all.
-# Every file is stored with its peaks at -24 dB of full scale: even 100 % volume stays at a room level.
-# (2026-12-03: a buzzer left on GPIO 21 made every test loud and harsh; with it off, sound is clean.)
+# Every file is stored well below full scale (the two test sounds peak at -15 dBFS, the songs lower): even 100 %
+# volume stays at a room level. Nothing else may be connected to the amp's data pin (GPIO 21): a second part on
+# that pin makes every sound loud and harsh.
 media_player:
   - platform: speaker
     id: sounds
@@ -1791,9 +1792,9 @@ media_player:
     volume_max: 1.0
     files:
       - id: snd_beep
-        file: sounds/beep.wav      # two short beeps, peak -24 dBFS
+        file: sounds/beep.wav      # two short beeps, peak -15 dBFS
       - id: snd_tune
-        file: sounds/tune.wav      # rising jingle, peak -24 dBFS
+        file: sounds/tune.wav      # rising jingle, peak -15 dBFS
       - id: snd_sync
         file: sounds/sync.mp3      # a short tone, for measuring the speaker's delay with the microphone
       - id: snd_silence
@@ -2042,14 +2043,14 @@ light:
     num_leds: 6
     chipset: ws2812
     # This strip sends each frame from one prepared buffer (DMA; the S3 has one such channel). With the small shared
-    # 48-symbol memory a frame has to be topped up while it is being sent, and when WiFi delays that top-up one LED
+    # 48-symbol memory a frame has to be topped up while it is being sent, and when Wi-Fi delays that top-up one LED
     # shows a wrong colour for a split second (seen on Rainbow and Breathe). 192 symbols hold the
     # whole frame (6 LEDs x 24 bits + the pause); with DMA they do not come out of the memory the other strips share.
     use_dma: true
     rmt_symbols: 192
     rgb_order: GRB
     restore_mode: ALWAYS_OFF
-    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    color_correct: [80%, 80%, 80%]     # at most 80 % brightness, for the 5 V supply (docs/README.md, "Power")
     effects: !include { file: include/fx_effects.yaml, vars: { strip: 0 } }      # the same list on all four strips
   - platform: esp32_rmt_led_strip
     id: light_star
@@ -2060,7 +2061,7 @@ light:
     rmt_symbols: 48           # four strips share the S3's 8 x 48 RMT memory blocks: 48 each, or only the first strip starts
     rgb_order: GRB
     restore_mode: ALWAYS_OFF
-    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    color_correct: [80%, 80%, 80%]     # at most 80 % brightness, for the 5 V supply (docs/README.md, "Power")
     effects: !include { file: include/fx_effects.yaml, vars: { strip: 1 } }
   - platform: esp32_rmt_led_strip
     id: light_top_star
@@ -2071,7 +2072,7 @@ light:
     rmt_symbols: 48           # four strips share the S3's 8 x 48 RMT memory blocks: 48 each, or only the first strip starts
     rgb_order: GRB
     restore_mode: RESTORE_DEFAULT_OFF
-    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    color_correct: [80%, 80%, 80%]     # at most 80 % brightness, for the 5 V supply (docs/README.md, "Power")
     effects: !include { file: include/fx_effects.yaml, vars: { strip: 2 } }
   - platform: esp32_rmt_led_strip
     id: light_top_back
@@ -2082,7 +2083,7 @@ light:
     rmt_symbols: 48           # four strips share the S3's 8 x 48 RMT memory blocks: 48 each, or only the first strip starts
     rgb_order: GRB
     restore_mode: RESTORE_DEFAULT_OFF
-    color_correct: [80%, 80%, 80%]     # was 60 %; brighter since the garage runs on a bigger supply
+    color_correct: [80%, 80%, 80%]     # at most 80 % brightness, for the 5 V supply (docs/README.md, "Power")
     effects: !include { file: include/fx_effects.yaml, vars: { strip: 3 } }
 
 # ---- eyes on the two small screens. Each screen has its own two data wires (both screens keep address 0x3C;
@@ -2194,7 +2195,7 @@ interval:
           {
             games::St &gs = games::st();
             shows::Motors &mo = shows::motors();
-            // the newest state of both motors first (the show player notes it only every 20 ms: review G3-4)
+            // the newest state of both motors first (the show player notes it only every 20 ms)
             shows::motors_seen(now, id(doors_move).is_running(), id(gate_move).is_running(), id(doors_are_open), id(gate_is_open));
             // someone started that motor after the game asked (the page, a pad): theirs is the newer wish, the game's is dropped
             if (gs.pend_doors >= 0 && mo.seen && (int32_t) (mo.last_doors - gs.pend_ms) > 0) gs.pend_doors = -1;
@@ -2224,7 +2225,7 @@ interval:
           if (o.sfx >= 0) id(play_sfx).execute((int) o.sfx);
           // The engine: the take is rendered for this vehicle a piece per pass (never holding the loop), a sound
           // that is still playing is stopped first, and the new one starts when the speaker has gone quiet: so the
-          // position the game follows is the new playback's own (review G2-9, G2-10).
+          // position the game follows is the new playback's own.
           if (o.engine_play >= 0) {
             play_v = engine::render_start(o.engine_play) ? o.engine_play : -1;
             play_t = now;
@@ -2247,7 +2248,7 @@ interval:
           static Kept kept[4]; static bool have = false; static int kept_scene = 1; static bool kept_doors = false, kept_gate = false; static uint32_t last = 0;
           static uint8_t kept_mask = 0x0F;                           // the strips this game took (Animals: only the two roof strips)
           light::LightState *strips[4] = {id(light_bays), id(light_star), id(light_top_star), id(light_top_back)};
-          // review A1: a game that follows another directly and takes other strips (Weather -> Animals) gives all back
+          // a game that follows another directly and takes other strips (Weather -> Animals) gives all back
           // first and takes its own on the next pass
           if (games::lights() && !(have && kept_mask != games::st().lights_mask)) {
             if (!have) {                                             // remember what every strip was showing
@@ -2404,7 +2405,7 @@ interval:
               case shows::K_EYE_ACT: eyeshow::set_act(c.a, now); break;          // the screens' part in a scored show
               case shows::K_EYE_HIT: eyeshow::hit(c.a, now); break;
               case shows::K_EYE_LOOK: eyeshow::look((int8_t) ((c.a >> 4) - 8), (int8_t) ((c.a & 15) - 8)); break;
-              // a story's pictures (2026-12-06): a thing of the animals game on the screens, without its sound or its name
+              // a story's pictures: a thing of the animals game on the screens, without its sound or its name
               case shows::K_THING: if (c.a < zoo::N) { zoo::pads(false, false); zoo::show(c.a, now); id(show_has_zoo) = true; } break;
               case shows::K_STORY: if (c.a == 2) id(show_tell) = true; break;      // "One Wheel Short" takes the screens
               case shows::K_THING_OFF: if (id(show_has_zoo)) { if (c.a == 0) zoo::leave(now); else { zoo::off(); id(show_has_zoo) = false; } } break;

@@ -13,8 +13,11 @@ You need Docker and Python 3. From the top folder:
   song pack at the offset of the "sounds" partition in `partitions/parker.csv`). Write it at 0x0 over USB.
 - `dist/parker-<version>-update.bin`: the program alone, for updates over Wi-Fi.
 
-The first compile downloads the ESP-IDF tool chain and takes a while. Every push is built by GitHub Actions, and a tag
-like `v1.0.0` makes a release with both files.
+The first compile downloads the ESP-IDF tool chain and takes a while. GitHub Actions tests and builds every push to
+`main` and every pull request, and a tag like `v1.0.0` makes a release with both files.
+
+`build.sh` uses ESPHome 2026.11.0 (`ghcr.io/esphome/esphome:2026.11.0`), the version this firmware is built and tested with. To try
+another one, set `ESPHOME_IMAGE`, for example `ESPHOME_IMAGE=ghcr.io/esphome/esphome:stable ./build.sh`.
 
 `secrets.yaml` is in `.gitignore`. A program built from `parker.yaml` contains your Wi-Fi password, so do not share the
 files you build. Without a `secrets.yaml`, `build.sh` makes one from the example (the release files are built this
@@ -30,8 +33,8 @@ weather place set, the clock shows UTC.
 
 The same build by hand, without `build.sh`:
 
-    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:stable config parker.yaml
-    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:stable compile parker.yaml
+    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 config parker.yaml
+    docker run --rm -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 compile parker.yaml
     python3 tools/make_pack.py          # writes dist/songs.pack
 
 The build lands in `.esphome/build/parker/build/`: `firmware.factory.bin` for the first install, `firmware.ota.bin`
@@ -54,13 +57,15 @@ The port name depends on your computer. `flash_usb.sh` runs `esptool` from the E
 
 ## Updates over Wi-Fi
 
-Program:
+Program, from a downloaded release (`parker-<version>-update.bin`) or from `build.sh` (`dist/`):
 
-    docker run --rm --network host -v "$PWD":/config ghcr.io/esphome/esphome:stable upload parker.yaml --device parker.local
+    docker run --rm --network host -v "$PWD":/config ghcr.io/esphome/esphome:2026.11.0 upload parker.yaml --device parker.local --file dist/parker-<version>-update.bin
 
-If `parker.local` does not resolve, use the address your router gave the board. After an update, leave Parker
-powered for at least a minute: if the new program does not keep running, the board goes back to the previous one by
-itself. "Program slot" on the control page changes with every update that took.
+The file must be inside this folder (it is the container's `/config`). Without `--file`, `upload` sends the last
+compile in `.esphome/`. If `parker.local` does not resolve, use the address your router gave the board. After an
+update, leave Parker powered for at least a minute: if the new program does not keep running, the board goes back to
+the previous one by itself. The firmware date on the control page (Workshop, under Parker's computer) shows which
+build runs; the reading "Program slot" (in Home Assistant or ESPHome's own page) changes with every update that took.
 
 Song pack (the program must already run on the board):
 
@@ -69,8 +74,9 @@ Song pack (the program must already run on the board):
 Parker takes a pack only while nothing plays or moves. If the transfer breaks off, Parker has no songs until
 the pack is sent again; everything else keeps working. Do not send a program update while a pack is coming in.
 
-Neither update path has a password: anyone on your home network can send a program or a song pack. Add a password to
-`ota:` in `parker.yaml` if your network is shared.
+Neither update path has a password: anyone on your home network can send a program or a song pack. The control page
+has none either. Keep Parker on a home network you trust; an `ota:` password in `parker.yaml` protects program
+updates only.
 
 ## Storage map
 

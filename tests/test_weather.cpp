@@ -1,4 +1,5 @@
-// PC test of weather.h: reading open-meteo's answer (a real one, fetched 2026-12-05 for Greenwich), the eight kinds,
+// PC test of weather.h: reading open-meteo's answer (a real one, fetched 2026-12-05 for Greenwich; weather data by
+// Open-Meteo.com, CC BY 4.0, see THIRD_PARTY.md), the eight kinds,
 // answers that must be refused, and when the garage asks again.
 #include <cassert>
 #include <cstdio>
@@ -24,7 +25,7 @@ int main() {
   static const int CODE[] = {0, 1, 2, 3, 45, 48, 51, 55, 57, 61, 65, 67, 71, 75, 77, 80, 82, 85, 86, 95, 96, 99};
   static const int KIND[] = {0, 1, 1, 2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 5, 5, 6, 6, 7, 7, 7};
   for (unsigned k = 0; k < sizeof(CODE) / sizeof(int); k++) CHECK(sky::kind_of(CODE[k]) == KIND[k]);
-  // no place set: nothing is asked; a place: asked once WiFi is up and nothing else is going on
+  // no place set: nothing is asked; a place: asked once Wi-Fi is up and nothing else is going on
   sky::tick(40000, 0, 0, true, true); CHECK(!sky::job().running && !strcmp(sky::text(0, 0), "no place set"));
   sky::tick(41000, 51.48f, 0.0f, false, true); CHECK(!sky::job().running);
   sky::tick(42000, 51.48f, 0.0f, true, false); CHECK(!sky::job().running);
@@ -36,18 +37,19 @@ int main() {
   CHECK(sky::info().have && !sky::job().running);
   printf("page line: %s\n", sky::text(51.48f, 0.0f));
   CHECK(!strcmp(sky::text(51.48f, 0.0f), "cloudy, 9 C (today 8 to 10), night"));
-  sky::tick(44000 + 19 * 60000, 51.48f, 0.0f, true, true); CHECK(!sky::job().running);                 // not before 20 minutes
-  sky::tick(44000 + 21 * 60000, 51.48f, 0.0f, true, true); CHECK(sky::job().running == false || true);
+  sky::tick(44000 + 19 * 60000, 51.48f, 0.0f, true, true); CHECK(sky::job().next_ms == 44000 + 20 * 60000);   // not before 20 minutes
+  sky::tick(44000 + 21 * 60000, 51.48f, 0.0f, true, true);
+  CHECK(sky::job().next_ms == 44000 + 21 * 60000 + 2 * 60000);    // asked again: the retry time of a request that could not start
   sky::job().running = false;
-  sky::tick(50000 + 21 * 60000, 45.0f, 25.0f, true, true);                                              // the place changed: old report dropped, asked at once
-  CHECK(!sky::info().have && strstr(sky::job().url, "latitude=45.00&longitude=25.00"));
+  sky::tick(50000 + 21 * 60000, 10.0f, 10.0f, true, true);                                              // the place changed: old report dropped, asked at once
+  CHECK(!sky::info().have && strstr(sky::job().url, "latitude=10.00&longitude=10.00"));
   // the place is changed while a request for the old place is still running: the old report is dropped at once
-  sky::job().running = false; sky::info().have = true; sky::info().at_ms = 50000 + 21 * 60000; sky::job().lat = 45.0f; sky::job().lon = 25.0f;
+  sky::job().running = false; sky::info().have = true; sky::info().at_ms = 50000 + 21 * 60000; sky::job().lat = 10.0f; sky::job().lon = 10.0f;
   sky::job().running = true;
-  sky::tick(60000 + 21 * 60000, 47.0f, 23.0f, true, true); CHECK(!sky::info().have);
+  sky::tick(60000 + 21 * 60000, 20.0f, 20.0f, true, true); CHECK(!sky::info().have);
   sky::job().fresh = i; sky::job().ok = true; sky::job().done = true; sky::job().running = false;      // the old place's answer arrives
-  sky::tick(61000 + 21 * 60000, 47.0f, 23.0f, true, true); CHECK(!sky::info().have && strstr(sky::job().url, "latitude=47.00"));
-  CHECK(sky::job().fails == 0 && !strcmp(sky::text(47.0f, 23.0f), "asking"));      // a dropped answer is not "no answer"
+  sky::tick(61000 + 21 * 60000, 20.0f, 20.0f, true, true); CHECK(!sky::info().have && strstr(sky::job().url, "latitude=20.00"));
+  CHECK(sky::job().fails == 0 && !strcmp(sky::text(20.0f, 20.0f), "asking"));      // a dropped answer is not "no answer"
   printf("ALL PASS\n");
   return 0;
 }

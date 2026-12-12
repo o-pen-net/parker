@@ -4,7 +4,7 @@
    "index": 0,
    "key": "william_tell",
    "title": "Rossini: William Tell",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_william_tell.mp3",
    "bytes": 440425,
    "crc32": 2420177215
@@ -13,7 +13,7 @@
    "index": 1,
    "key": "wheels",
    "title": "The wheels on the bus",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_wheels.mp3",
    "bytes": 339070,
    "crc32": 1481585381
@@ -22,7 +22,7 @@
    "index": 2,
    "key": "macdonald",
    "title": "Old MacDonald had a farm",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_macdonald.mp3",
    "bytes": 360490,
    "crc32": 3926453251
@@ -31,7 +31,7 @@
    "index": 3,
    "key": "twinkle",
    "title": "Twinkle, twinkle, little star",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_twinkle.mp3",
    "bytes": 348474,
    "crc32": 1862111605
@@ -40,7 +40,7 @@
    "index": 4,
    "key": "jingle",
    "title": "Jingle bells",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_jingle.mp3",
    "bytes": 400457,
    "crc32": 4036907403
@@ -49,7 +49,7 @@
    "index": 5,
    "key": "wish",
    "title": "We wish you a merry Christmas",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_wish.mp3",
    "bytes": 400457,
    "crc32": 404740263
@@ -58,7 +58,7 @@
    "index": 6,
    "key": "deck",
    "title": "Deck the halls",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_deck.mp3",
    "bytes": 320261,
    "crc32": 3024305677
@@ -67,7 +67,7 @@
    "index": 7,
    "key": "silent",
    "title": "Silent night",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_silent.mp3",
    "bytes": 450351,
    "crc32": 2110965772
@@ -76,7 +76,7 @@
    "index": 8,
    "key": "tannenbaum",
    "title": "O Tannenbaum",
-   "private": false,
+   "exclude": false,
    "file": "sounds/t_tannenbaum.mp3",
    "bytes": 466286,
    "crc32": 4029543234

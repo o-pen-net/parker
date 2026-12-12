@@ -1,4 +1,4 @@
-// Eyes as performers in the music shows (2026-12-05). The show engine picks an act and fires cues inside it;
+// Eyes as performers in the music shows. The show engine picks an act and fires cues inside it;
 // each of the two 128 x 64 screens calls eyeshow::draw() with its own side. White on black, chunky shapes
 // (nothing thinner than 3 px), no text. The physical gap between the screens (about 12 mm, taken as 45 px) is part
 // of the stage: things that cross it are hidden while they are inside it.

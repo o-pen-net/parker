@@ -1,7 +1,9 @@
 // PC build of the garage's light code, to look at every effect, scene and show without the board.
 //   host effects <seconds>        -> frames of every effect on every strip
 //   host scenes <seconds>         -> frames of every scene, 22 LEDs in line order
-//   host show <index>             -> frames of one show plus its door, gate and eye cues
+//   host show <index> <cue file> [<gate file>]
+//                                 -> frames of one show; its door, gate and eye cues go to <cue file> (text),
+//                                    the star gate's position per frame to <gate file>
 // Output: raw bytes on stdout (25 frames a second, r g b per LED), a text header line first.
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +59,7 @@ int main(int argc, char **argv) {
   }
 #ifdef HAVE_SHOWS
   else if (!strcmp(argv[1], "show")) {
+    if (argc < 4) { fprintf(stderr, "use: host show <index> <cue file> [<gate file>]\n"); return 1; }
     const int idx = atoi(argv[2]);
     if (idx < 0 || idx >= shows::N_SHOWS || !shows::SHOWS[idx].n_cues) return 2;
     FILE *ev = fopen(argv[3], "w");

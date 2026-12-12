@@ -129,7 +129,7 @@ inline void apple(Pen &p, int32_t t, float out) {
 static const int BN_LX = 56, BN_RX = 182;                    // stamp left edges
 static const int BN_PIV_U = 11, BN_PIV_V = 62;               // the heel, where a banana stands
 inline void banana_arc(float s, float &u, float &v, float &hw) {
-  // the stamp's centre line (make_art.py: centre, radius, heel and tip angles) and its half-width at s (0 heel, 1 tip)
+  // the stamp's centre line (the FBANANA_ numbers: centre, radius, heel and tip angles) and its half-width at s (0 heel, 1 tip)
   const float a = (FBANANA_A0 + (FBANANA_A1 - FBANANA_A0) * s) * PI_F / 180;
   u = FBANANA_CX + FBANANA_RAD * cosf(a);
   v = FBANANA_CY + FBANANA_RAD * sinf(a);

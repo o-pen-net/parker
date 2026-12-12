@@ -34,4 +34,4 @@ listed under `includes:` in `parker.yaml`. The parts marked *PC* have no chip co
 | `audio_tap.h` | test aid: the microphone's raw samples on TCP port 7777, only while its switch is on |
 | `voice_commands.yaml` | experimental voice commands, not built in unless `parker.yaml` includes it |
 
-The control page is in [web/](../web/), the flash layout in [partitions/parker.csv](../partitions/parker.csv).
+The control page is in [web/](../web/README.md), the flash layout in [partitions/](../partitions/README.md).

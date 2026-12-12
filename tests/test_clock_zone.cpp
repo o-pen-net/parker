@@ -1,5 +1,5 @@
 // PC test of clock_zone.h, the clock's time zone: the offset and the zone's name from real weather replies (fetched
-// 2026-12-10 from open-meteo for New York, Kolkata, Kathmandu, Adelaide and St. John's, and the Greenwich reply of
+// 2026-12-10 from open-meteo (weather data by Open-Meteo.com, CC BY 4.0, see THIRD_PARTY.md) for New York, Kolkata, Kathmandu, Adelaide and St. John's, and the Greenwich reply of
 // test_weather.cpp), replies without a usable offset, the choices of "Setup: time zone" (and that parker.yaml lists
 // the same options, if its path is given), the kept offset across a restart, place or fixed, and a cleared place.
 //   g++ -std=gnu++17 -Wall -Wextra -O1 -Itests/stubs -o test_clock_zone tests/test_clock_zone.cpp && ./test_clock_zone parker.yaml

@@ -21,6 +21,12 @@ in this repository: `music/sources.json` and `music/sources_carols.json` say whe
 `music/make_clips.py` cuts them. A show starts only if the song pack holds exactly the file the show was made
 from. After a change: run `make_shows.py`, then `tools/make_pack.py`, compile, upload the program and send the pack.
 
+A fresh clone cannot remake the shows as it is: `make_shows.py` reads the clips in `music/wav/`, which are made by
+`make_clips.py` from the original recordings (download them from the links in the two source lists into
+`music/orig/` and `music/orig_carols/`) and from the three tunes rendered by `music/synth/render.sh`. Without every
+clip it stops and writes nothing, so the shows in this repository stay as they are. The tracks themselves
+(`sounds/t_*.mp3`) and the song pack need none of this.
+
 ## The spoken lines
 
 The games' spoken lines (`sounds/v_en_*.mp3`) are made by `voice/make_voice.py` with a text-to-speech model, in three

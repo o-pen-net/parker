@@ -28,8 +28,9 @@ gave the board.
 | Sound | the songs, the volume, what the eyes show, the microphone switch |
 | Workshop | door and gate travel and speed, a door test, the weather place, the time zone, readings from the board |
 
-`http://parker.local/#kids` is the page for small hands: 36 big pictures of animals and fruits to tap. Nothing else
-can be reached from it until a grown-up holds the corner button.
+`http://parker.local/#kids` is the page for small hands: 36 big pictures of animals and fruits to tap. The page
+itself offers nothing else until a grown-up holds the corner button, but it is not a lock: the browser's own controls
+(back, the address bar, switching apps) still work.
 
 The page is stored on the board (`web/app.js`, `web/app.css`) and talks to it by entity name, so renaming an entity
 in `parker.yaml` needs the same change in `web/app.js`.
@@ -62,7 +63,7 @@ At every start a light runs along the bays for 2.5 seconds. Its colour says why 
 | Colour | Meaning |
 |---|---|
 | White | the power was switched on |
-| Green | it restarted after an update |
+| Green | the program restarted it, for example after an update |
 | Orange | the power dipped: the supply is too weak |
 | Purple | the program stopped and restarted itself |
 
@@ -97,7 +98,8 @@ restart at power-up, over and over, until ESPHome puts it in safe mode.
 The switch "Microphone" turns off everything that uses the microphone: the loudness meter, the engine recording, the
 sound delay measurement and, if built in, the voice commands. The microphone stays powered. Recordings for "Borrow my
 engine" stay in memory and are gone after a restart. Nothing the microphone hears leaves the board unless you turn on
-the test stream below.
+the test stream below. The control page has no password: keep Parker on a home network you trust (see the main
+README).
 
 ## Experimental
 
@@ -111,7 +113,7 @@ the test stream below.
 
 ## State of this build
 
-One garage has been built so far, and it ran an earlier build of this program. This build compiles and passes the
+One Parker has been built so far, and it ran an earlier build of this program. This build compiles and passes the
 tests on the computer, but it has not been installed on the hardware yet, and the William Tell screens have not been
 watched on real screens. Treat the first install as a test: watch the start-up light, the doors and the gate, and
 the eyes.

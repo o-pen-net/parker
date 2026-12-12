@@ -168,8 +168,8 @@ inline float wrap(float v, float m) { v = std::fmod(v, m); return v < 0 ? v + m 
 // jump in an animation per hour) and stays fine to a quarter of a millisecond.
 inline float seconds(uint32_t now, float speed) { return (now % 3600000U) / 1000.0f * speed; }
 // The speed setting goes up to 400 %. Effects that switch whole areas on and off or to a new colour take their time
-// from here instead: the same clock, with the speed held so the changes stay at or under 3 a second (a toddler is
-// watching). `rate` = changes per second at 100 %.
+// from here instead: the same clock, with the speed held so the changes stay at or under 3 a second (a limit for
+// photosensitive viewers). `rate` = changes per second at 100 %.
 inline float seconds_calm(uint32_t now, float speed, float rate) {
   const float cap = 3.0f / rate;
   return seconds(now, speed < cap ? speed : cap);

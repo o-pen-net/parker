@@ -72,17 +72,34 @@ cleaned and partly redrawn by hand. Some fruit shapes were drawn by hand.
 
 ## ESPHome
 
-The firmware is built with ESPHome (https://esphome.io), which `build.sh` fetches at build time as its Docker image;
-it is not included in this repository. Its C++ runtime, which is inside every compiled program file, is under
-GPL 3, its Python code under MIT. That matters only if you hand someone a compiled file (for example
-`parker-<version>.bin`): point them to this repository for the source and you have done what GPL 3 asks.
+The firmware is built with ESPHome (https://esphome.io), version 2026.11.0, which `build.sh` fetches at build time as
+its Docker image `ghcr.io/esphome/esphome:2026.11.0`; it is not included in this repository. ESPHome's licence
+(its LICENSE file) puts its C++ runtime (the `.c`, `.cpp`, `.h`, `.hpp`, `.tcc` and `.ino` files) under GPL 3 and the
+rest, its Python code included, under MIT. The runtime is compiled into every program file, so a compiled file (for
+example `parker-<version>.bin`) is covered by GPL 3 as a whole; Parker's own code stays MIT, which GPL 3 allows.
+
+If you hand someone a compiled file, GPL 3 asks you to make its complete corresponding source available to them (its
+section 6 lists the accepted ways, for example a link next to the file to where the source is kept): this repository
+at the commit the file was built from, ESPHome's source at the same version
+(https://github.com/esphome/esphome/tree/2026.11.0), and the libraries that version fetches when it builds (ESP-IDF
+and its components, each under its own licence, mostly Apache 2.0), with a copy of the GPL 3 text. Building with
+another ESPHome version (`ESPHOME_IMAGE`) means pointing to that version's source instead. The releases on GitHub are
+built from their tagged commit with the pinned version.
 
 ## Software used to make the files
 
 | What | Licence |
 |---|---|
-| ESPHome (the firmware framework, not included here; a compiled firmware contains it) | its C++ runtime GPL 3, its Python code MIT (ESPHome's LICENSE file) |
+| ESPHome 2026.11.0 (the firmware framework, not included here; a compiled firmware contains it) | its C++ runtime GPL 3, its Python code MIT (ESPHome's LICENSE file) |
 | FluidR3_GM sound font, used to render the three synth tunes | MIT |
 | Kokoro-82M text-to-speech model | Apache 2.0 |
 | sherpa-onnx (runs the speech models) | Apache 2.0 |
-| open-meteo.com (weather data, asked by the board at run time; no data is stored here) | see open-meteo.com for its terms of use |
+| open-meteo.com (weather data, asked by the board at run time) | data under CC BY 4.0, see below |
+
+## Weather data
+
+The weather on the screens, and the place's offset from UTC for the clock, come from the Open-Meteo API
+(https://open-meteo.com/), asked by the board at run time. Weather data by Open-Meteo.com, licensed under
+Creative Commons Attribution 4.0 International (CC BY 4.0, https://open-meteo.com/en/licence). The tests hold
+real Open-Meteo replies as fixtures (`tests/test_weather.cpp`, `tests/test_clock_zone.cpp`), under the same
+licence and attribution.

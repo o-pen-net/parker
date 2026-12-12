@@ -181,7 +181,7 @@ STAGE_KEEP inline void tri(Pen &p, int x1, int y1, int x2, int y2, int x3, int y
   if (hi < p.ox || lo >= p.ox + SW) return;
   // A triangle whose three corners lie on one row is drawn as that row. ESPHome's filled_triangle never returns
   // when two corners of such a triangle coincide (its line stepper subtracts zero for ever): the garage would hang
-  // and restart. Rounded corners do coincide now and then (review 2026-12-05, G2-1).
+  // and restart. Rounded corners do coincide now and then.
   if (y1 == y2 && y2 == y3) { box(p, lo, y1, hi - lo + 1, 1, on); return; }
   p.it.filled_triangle(x1 - p.ox, y1, x2 - p.ox, y2, x3 - p.ox, y3, col(on));
 }
@@ -1292,7 +1292,7 @@ inline void draw_weather(Pen &p, bool left, uint32_t now) {
   State &S = st();
   // The loop's start is moved along with the clock (whichever screen is drawn), so the time since it never grows
   // past a few loops: left alone as the idle picture for 25 days, a signed count of milliseconds would turn negative
-  // and freeze the scene (review G2-12).
+  // and freeze the scene.
   if (since(now, S.w_ms) >= (int32_t) (4 * WEATHER_LOOP_MS)) S.w_ms += 2 * WEATHER_LOOP_MS;
   if (left) draw_weather_left(p, now);
   else {

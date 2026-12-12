@@ -9,9 +9,11 @@ Output:
   ../../include/show_data.h  the cue tables for show_engine.h
   ../../parker.yaml       between the marker lines "tracks: ...": the sound files, the track list, "play track n"
   shows/<key>.json        the cues and curves, for the storyboard picture and the web preview
-Rules built in (same as the first hand-made show, 2026-12-04): doors and gate only through their normal switches;
+Rules built in (the same as for a hand-made show): doors and gate only through their normal switches;
 at least 3.5 s between two door commands and 2.5 s between two gate commands; doors and gate never start in the same
 instant (0.4 s apart); white flashes are capped at 50 % in lights_fx.h; everything is closed and dark at the end.
+Needs the clips in wav/ (made by make_clips.py from the original recordings, which are not in this repository:
+see sources.json and sources_carols.json). Without every clip it stops and writes nothing.
 Run: python make_shows.py
 """
 import json, sys, wave, zlib
@@ -175,7 +177,7 @@ class Score:
     def thing_off(self, t, back_to_eyes=False): self.cue(t, "THING_OFF", 1 if back_to_eyes else 0)
 
 def beats_of(key):
-    """a steady beat for a recording (librosa, in the shows_v2 environment; cached in beats/<key>.json)"""
+    """a steady beat for a recording (needs librosa; cached in beats/<key>.json)"""
     p = HERE / "beats" / f"{key}.json"
     if not p.exists():
         import subprocess
@@ -430,7 +432,7 @@ def gate_cues(pattern, a, b, beats, strong):
     return out
 
 def eye_cues(act, a, b, bs, strong, flip, add):
-    """the screens through one segment (firmware/eyes_show.h has each act's cues and how long before the visible
+    """the screens through one segment (include/eyes_show.h has each act's cues and how long before the visible
     contact they must be given), so the screens never stand still for long"""
     add(a + 0.02, "EYE_ACT", ACT[act])
     gap = lambda ts, g: spaced([t for t in ts if t > a + 0.3], g)
@@ -580,6 +582,11 @@ def check(tr, cues, L):
     return dict(door_moves=len(d), gate_moves=len(g), flashes=len(fl), beats=len(bt), cues=len(cues))
 
 def main():
+    # every clip first: without one, the show tables would be written empty and the shipped ones lost
+    missing = [tr["key"] for tr in TRACKS if not (tr.get("handmade") and not tr.get("script")) and not (HERE / "wav" / f"{tr['key']}.wav").exists()]
+    if missing:
+        sys.exit(f"missing clips in {HERE / 'wav'}: {', '.join(missing)}. Nothing was written. Make them first with make_clips.py "
+                 "(the original recordings are not in this repository: see sources.json and sources_carols.json).")
     h = ["// Written by sounds-src/music/make_shows.py. Do not edit: change the track's character there and run it again.",
          "#pragma once", '#include "show_engine.h"', "", "namespace shows {", ""]
     table = []; report = {}
@@ -651,7 +658,7 @@ def main():
         b = g.rindex("\n", 0, g.index(f"# <<< tracks: {mark}")) + 1
         g = g[:a] + "\n".join(lines) + "\n" + g[b:]
     (FW / "parker.yaml").write_text(g)
-    json.dump(dict(tracks=[dict(index=i, key=t["key"], title=t["title"], private=bool(t.get("private")),
+    json.dump(dict(tracks=[dict(index=i, key=t["key"], title=t["title"], exclude=bool(t.get("exclude")),
                                 file=str(song_file(t).relative_to(FW)), bytes=song_file(t).stat().st_size if song_file(t).exists() else 0,
                                 crc32=zlib.crc32(song_file(t).read_bytes()) & 0xFFFFFFFF if song_file(t).exists() else 0)
                            for i, t in enumerate(TRACKS)], report=report), open(HERE / "shows" / "index.json", "w"), indent=1)

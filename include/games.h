@@ -7,8 +7,8 @@
 // touches a motor, a light or the player itself. What it wants said or played goes into Out, which parker.yaml
 // carries out and clears. A door or gate move it wants stays HERE (pend_doors, pend_gate) until the moment that
 // motor is free and parker.yaml presses the normal switch: so a game that is stopped, replaced or over takes its
-// unfinished wishes with it in the same instant, and nothing of it can move a door later (review 2026-12-05, rounds
-// 1 and 2). All of this is testable on a PC (tests/test_games.cpp).
+// unfinished wishes with it in the same instant, and nothing of it can move a door later. All of this is testable
+// on a PC (tests/test_games.cpp).
 //
 // Needs, included before it: lights_fx.h, engine_rec.h, stage.h and zoo.h (on the PC: stand-ins for the last two).
 //
@@ -104,7 +104,7 @@ struct St {
   // Animals
   uint8_t animal = 0, animal_next = 0;
   bool guess = false, next_is_clue = false, sound_was_on = true;
-  bool exit_hidden = false;       // the thing that is leaving was still a clue: its colour must not show (review T1-7)
+  bool exit_hidden = false;       // the thing that is leaving was still a clue: its colour must not show
   uint32_t bag[2] = {0, 0};       // guess play: the things of each group already shown in this round (one bit per place in the group)
   uint32_t rng = 0x9E3779B9u;
   bool lights_off_after = false;  // when it ends: leave them off (bedtime) instead of giving them back as they were
@@ -274,7 +274,7 @@ inline bool engine_play(uint32_t now, uint8_t vehicle) {  // from the page: the 
   if (!engine::rec().have) return false;
   const uint8_t st_e = engine::rec().state;
   if (st_e == engine::READY || st_e == engine::LISTEN || st_e == engine::WORKING) return false;   // a take is being made
-  if (st().game == ENGINE && st().phase == EP_PLAY && now - st().play_ms < 400) return false;     // one at a time (G1-12)
+  if (st().game == ENGINE && st().phase == EP_PLAY && now - st().play_ms < 400) return false;     // one at a time
   if (st().game != ENGINE) { begin(ENGINE, now); take_stage(stage::ENGINE, now); }
   engine_begin_play(now, vehicle);
   return true;
@@ -285,7 +285,7 @@ inline bool engine_again(uint32_t now) { return engine_play(now, st().vehicle); 
 inline void lastcar_start(uint32_t now, const In &in) {
   begin(LASTCAR, now);
   if (!in.doors_open) { st().pend_doors = 1; st().pend_ms = now; phase(LP_OPEN, now); }     // open once, let the move finish, then the warning
-  else if (in.doors_moving) phase(LP_OPEN, now);                        // they are on their way open: wait for them (G1-6)
+  else if (in.doors_moving) phase(LP_OPEN, now);                        // they are on their way open: wait for them
   else { phase(LP_WARN, now); st().lights = true; }
 }
 inline bool lastcar_home(uint32_t now, const In &in) {
@@ -297,7 +297,7 @@ inline bool lastcar_home(uint32_t now, const In &in) {
   s.lights = true;
   s.gate_was_open = in.gate_open;
   // Both wishes are made now, in the moment of the tap, from what stands open now; the motor rules space them
-  // (the gate starts at least 0.4 s after the doors). Nothing is decided again later (G1-7, second round).
+  // (the gate starts at least 0.4 s after the doors). Nothing is decided again later.
   s.pend_ms = now;
   if (in.doors_open) s.pend_doors = 0;                  // one soft close, through the normal door rules
   if (in.gate_open) s.pend_gate = 0;
@@ -352,7 +352,7 @@ inline void animal_request(uint32_t now, uint8_t a, bool clue) {       // a new 
   St &s = st();
   if (s.game != ANIMALS) {
     begin(ANIMALS, now);
-    s.lights_mask = 0x0F; s.lights = true; s.sound_was_on = true;      // all four strips (since 2026-12-06)
+    s.lights_mask = 0x0F; s.lights = true; s.sound_was_on = true;      // all four strips
     animal_enter(now, a, clue);
     return;
   }

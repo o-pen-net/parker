@@ -1,7 +1,7 @@
 # Storage layout of the garage's 16 MB chip. Two program slots (the running program and the one before it, for the fall-back after a bad
-# update) and ONE area for the songs, which are no longer part of the program (sound_pack.h).
-# The settings area (nvs) is where it always was, so settings survive the change of layout.
-# Changing this file needs a flash over USB (tools/flash_usb.sh): it cannot be changed by an update over WiFi.
+# update) and ONE area for the songs, which are not part of the program (sound_pack.h).
+# The settings area (nvs) comes last; the install files stop before it, so settings survive a new install.
+# Changing this file needs a flash over USB (tools/flash_usb.sh): it cannot be changed by an update over Wi-Fi.
 # Name,   Type, SubType, Offset,   Size
 otadata,  data, ota,     0x9000,   0x2000
 phy_init, data, phy,     0xb000,   0x1000

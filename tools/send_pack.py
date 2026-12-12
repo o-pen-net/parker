@@ -1,6 +1,6 @@
-"""Send a song pack to the garage over WiFi (see include/sound_pack.h).
+"""Send a song pack to the garage over Wi-Fi (see include/sound_pack.h).
 
-  python3 tools/send_pack.py <garage address> [dist/songs.pack] [--bind <this computer's address on the WiFi>]
+  python3 tools/send_pack.py <garage address> [dist/songs.pack] [--bind <this computer's address on the Wi-Fi>]
 
 What it does: checks the garage is not playing, switches "Songs: accept a new pack" on, sends the pack to port 7778
 and prints the garage's answers. From the moment the garage answers OK its old songs are gone; if the transfer

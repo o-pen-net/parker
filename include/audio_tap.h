@@ -1,6 +1,6 @@
 // Test aid: a tiny TCP server on the board (port 7777) that streams the mic's raw samples to whoever connects.
 // Lets a computer on the home network record what the mic really delivers (noise, level, quality). Not needed for normal use.
-// Since 2026-12-06 it is OFF unless the switch "Setup: microphone test stream" is on (off again at every start):
+// It is OFF unless the switch "Setup: microphone test stream" is on (off again at every start):
 // nobody on the home network can listen in just by connecting. With the switch off a caller is hung up on at once.
 #pragma once
 #include <vector>

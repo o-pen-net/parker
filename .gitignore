@@ -1,4 +1,4 @@
-# ESPHome's build folder, your own WiFi details, and what build.sh and the tools write
+# ESPHome's build folder, your own Wi-Fi details, and what build.sh and the tools write
 /.esphome/
 /secrets.yaml
 /dist/

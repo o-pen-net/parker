@@ -1,5 +1,5 @@
 """Read Parker's readings for a few seconds (its event stream) and print the ones asked for.
-  python3 parker_state.py <address> <seconds> <part of a name> [<part of a name> ...] [--bind wlo1]
+  python3 parker_state.py <address> <seconds> <part of a name> [<part of a name> ...] [--bind <network interface>]
 Prints, per matching reading, the values seen in order (repeats dropped). Presses nothing."""
 import json, subprocess, sys
 args = [a for a in sys.argv[1:] if a != "--bind"]

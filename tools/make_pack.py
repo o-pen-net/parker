@@ -1,7 +1,7 @@
 """Build the garage's song pack: the file that fills the "sounds" area of the board (see include/sound_pack.h).
 
   python3 tools/make_pack.py            -> dist/songs.pack          every track of sounds-src/music/shows/index.json
-  python3 tools/make_pack.py --public   -> dist/songs_public.pack   without tracks marked private (for a pack you share)
+  python3 tools/make_pack.py --public   -> dist/songs_public.pack   without the tracks marked "exclude" in the list
   --index <file> reads another track list, --out <folder> writes elsewhere (tools/test.sh uses both)
 
 A pack holds the song files themselves: share one only if every song in it may be shared (see THIRD_PARTY.md).
@@ -19,7 +19,7 @@ INDEX, KEY_LEN, MAX_SONGS = 4096, 16, 32
 def build(public, index=FW / "sounds-src" / "music" / "shows" / "index.json", out=FW / "dist"):
     tracks = json.load(open(index))["tracks"]
     if public:
-        tracks = [t for t in tracks if not t.get("private")]
+        tracks = [t for t in tracks if not t.get("exclude")]
     assert len(tracks) <= MAX_SONGS
     body = b""; entries = []; listing = []
     for t in tracks:
@@ -34,7 +34,7 @@ def build(public, index=FW / "sounds-src" / "music" / "shows" / "index.json", ou
         crc = zlib.crc32(data) & 0xFFFFFFFF
         assert crc == t["crc32"], f"{f} changed since make_shows.py ran: run make_shows.py again"
         entries.append(struct.pack("<16sIIIB3x", key, off, len(data), crc, kind))
-        listing.append(dict(key=t["key"], title=t["title"], bytes=len(data), crc32=crc, offset=off, private=bool(t.get("private"))))
+        listing.append(dict(key=t["key"], title=t["title"], bytes=len(data), crc32=crc, offset=off, exclude=bool(t.get("exclude"))))
         body += data
     total = INDEX + len(body)
     assert total <= AREA, f"pack is {total} bytes, the songs area holds {AREA}"
@@ -47,9 +47,9 @@ def build(public, index=FW / "sounds-src" / "music" / "shows" / "index.json", ou
     (out / f"{name}.pack").write_bytes(head + body)
     (out / f"{name}.pack").chmod(0o600)
     (out / f"{name}.json").write_text(json.dumps(dict(total=total, area=AREA, free=AREA - total, sha256=sha.hexdigest(), songs=listing), indent=1))
-    private = [s["key"] for s in listing if s["private"]]
+    excluded = [s["key"] for s in listing if s["exclude"]]
     print(f"{name}.pack: {len(entries)} songs, {total} bytes ({total / 1e6:.2f} MB) of {AREA / 1e6:.2f} MB, free {(AREA - total) / 1e6:.2f} MB"
-          + (f"; PRIVATE inside ({', '.join(private)}): never publish this file" if private else ""))
+          + (f"; marked \"exclude\": {', '.join(excluded)} (--public leaves them out)" if excluded else ""))
 
 if __name__ == "__main__":
     opt = lambda k: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else None

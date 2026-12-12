@@ -46,7 +46,7 @@ inline void feed(const std::vector<uint8_t> &d, uint32_t now) {
     for (size_t i = 0; i < 64; i++) { const float v = (float) (x[b * 64 + i] >> 12); c += v * COS16[i & 15]; q += v * SIN16[i & 15]; }
     const float lvl = (c < 0 ? -c : c) + (q < 0 ? -q : q);
     if (!armed) { p.floor += (lvl - p.floor) * 0.03f; continue; }
-    if (lvl > p.floor * 5.0f + 2000.0f) {                    // measured 2026-12-05: the tone stands 15 to 17 times over the floor
+    if (lvl > p.floor * 5.0f + 2000.0f) {                    // measured: the tone stands 15 to 17 times over the floor
       if (p.over == 0) p.first_ms = now - (uint32_t) ((n - b * 64) / 16);       // when this run of tone began
       if (++p.over >= NEED) {
         p.result = (int32_t) (p.first_ms - p.t_cmd.load());

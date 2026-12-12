@@ -1,9 +1,9 @@
-// The songs' own storage area, so that songs are stored once while updates over WiFi still work.
+// The songs' own storage area, so that songs are stored once while updates over Wi-Fi still work.
 //
-// Until now the songs were part of the program, and the program is kept twice on the 16 MB chip (the running one and
-// the one before, for the fall-back after a bad update): every song took its room twice. Now the chip is divided into
-// two program slots of 3.5 MiB and ONE area of 8.5 MiB called "sounds" (partitions/parker.csv). The songs live there once,
-// as one "song pack"; program updates over WiFi no longer carry them.
+// The program is kept twice on the 16 MB chip (the running one and the one before, for the fall-back after a bad
+// update), so a song inside the program would take its room twice. The chip is therefore divided into two program
+// slots of 3.5 MiB and ONE area of 8.5 MiB called "sounds" (partitions/parker.csv). The songs live there once, as
+// one "song pack"; program updates over Wi-Fi do not carry them.
 //
 // The pack (made by tools/make_pack.py):
 //   bytes 0 .. 4095      the index: "MGSP", version, number of songs, total length, a SHA-256, then per song a key
@@ -18,7 +18,7 @@
 // on this file's own task), and after a new pack has arrived. Until then, and whenever the check fails (a transfer
 // or a flash over USB that broke off, a damaged chip), the garage has no songs and says why; everything else works.
 //
-// A new pack arrives over WiFi on TCP port 7778 (tools/send_pack.py): only while the switch "Songs: accept a new
+// A new pack arrives over Wi-Fi on TCP port 7778 (tools/send_pack.py): only while the switch "Songs: accept a new
 // pack" is on (it goes off by itself after ten minutes or one pack). The receiving task asks the main loop first;
 // the main loop grants it only when nothing plays and no motor moves, stops the player and closes the songs to
 // everything (lock) BEFORE the first byte of the area is erased, and opens them again only after it has read the

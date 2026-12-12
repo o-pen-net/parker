@@ -933,6 +933,6 @@ inline void draw(Display &it, bool left, uint32_t now_ms) {
 
 }  // namespace zoo
 
-#include "zoo2.h"       // things 0..11 (game2, 2026-12-06 night): the picture engine and its animal drawings
+#include "zoo2.h"       // things 0..11 (game2): the picture engine and its animal drawings
 #include "zoo_fruit.h"
-#include "zoo3.h"       // things 24, 25, 28, 29 (game3, 2026-12-06 night): lion, elephant, owl, fish
+#include "zoo3.h"       // things 24, 25, 28, 29 (game3): lion, elephant, owl, fish

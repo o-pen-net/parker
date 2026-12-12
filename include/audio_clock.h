@@ -1,7 +1,7 @@
 // The music's own clock. The amp driver reports every piece of sound the moment it has been played
 // (ESPHome's speaker "audio output" hook, time-stamped in its interrupt). Counting those samples gives the exact
 // place in the track that is coming out of the speaker right now, whatever the player's start-up delay was this time.
-// Measured on 2026-12-05 with the microphone: that delay moves by up to 0.15 s from one start to the next, which a
+// Measured with the microphone: that delay moves by up to 0.15 s from one start to the next, which a
 // fixed wait cannot follow; this is why the shows' lights looked out of sync.
 // on_frames() runs on the speaker's task, the rest on the main loop.
 #pragma once
