@@ -41,7 +41,7 @@ or put another program on over USB.
 
 <p>
   <img src="page_play.png" width="230" alt="The Play tab">
-  <img src="page_kids.png" width="230" alt="The page for small hands">
+  <img src="page_kids.png" width="230" alt="Animal and fruit buttons on Parker’s control page">
   <img src="page_lights.png" width="230" alt="The Lights tab">
 </p>
 
@@ -55,9 +55,8 @@ gave the board.
 | Sound | the songs, the volume, what the eyes show, the microphone switch |
 | Workshop | door and gate travel and speed, a door test, the weather place, the time zone, readings from the board |
 
-`http://parker.local/#kids` is the page for small hands: 36 big pictures of animals and fruits to tap. The page
-itself offers nothing else until a grown-up holds the corner button, but it is not a lock: the browser's own controls
-(back, the address bar, switching apps) still work.
+Open **Animals and fruits** under **Play**. Tap any of the 36 pictures to show it on Parker. Hold the back button for
+1.5 seconds to return. This does not lock the browser: the address bar, browser controls and app switching still work.
 
 The page is stored on the board (`web/app.js`, `web/app.css`) and talks to it by entity name, so renaming an entity
 in `parker.yaml` needs the same change in `web/app.js`.

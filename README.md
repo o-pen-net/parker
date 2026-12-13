@@ -1,6 +1,6 @@
 # Parker
 
-Parker is a toy garage for 1:64 cars: a 3D-printed garage with a little life of its own. Touch the pad on the back
+Parker is a 3D-printed garage for 1:64 model cars, with a little life of its own. Touch the pad on the back
 wall and five numbered doors open one after another like a wave, each bay lighting up in its own colour. The two
 small screens on the billboard are its eyes: half asleep while everything is shut, wide open the moment a door moves.
 
@@ -64,7 +64,7 @@ switch. An older development build may need Wi-Fi setup once on upgrade.
 3. On the page that opens, choose your home Wi-Fi (2.4 GHz) and enter its password. Try `http://192.168.4.1/`
    if the page doesn't open. Then rejoin your home Wi-Fi.
 
-Open **http://parker.local/** for the controls or `http://parker.local/#kids` for the page for small hands.
+Open **http://parker.local/** for the controls. Under **Play**, choose **Animals and fruits** for the picture grid.
 If the name fails, use the board's IP address. Parker refuses router names such as `parker.lan`.
 See [Using Parker](docs/README.md) for what changed since the [illustrated guide](docs/user_guide.pdf).
 
