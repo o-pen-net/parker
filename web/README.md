@@ -21,5 +21,5 @@ Open the page with `?demo=1` (for example `http://parker.local/?demo=1`) for a p
 
 | | |
 |---|---|
-| `app.js` | the tabs Play, Lights, Sound and Workshop, the page for small hands (`#kids`), and the demo |
+| `app.js` | the tabs Play, Lights, Sound and Workshop, the picture page (`#pictures`), and the demo |
 | `app.css` | its look |

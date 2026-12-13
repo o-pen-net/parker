@@ -41,7 +41,7 @@ or put another program on over USB.
 
 <p>
   <img src="page_play.png" width="230" alt="The Play tab">
-  <img src="page_kids.png" width="230" alt="Animal and fruit buttons on Parker’s control page">
+  <img src="page_pictures.png" width="230" alt="Animal and fruit buttons on Parker’s control page">
   <img src="page_lights.png" width="230" alt="The Lights tab">
 </p>
 

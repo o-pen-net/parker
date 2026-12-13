@@ -548,7 +548,7 @@ ${key("lastStart", "lastStart", fiveOpen() ? "Start" : "Open doors and start")}<
 (i < 3 ? `<div class="padRow">${key("home", "home", "Home")}${padArt(0)}</div><p class="note">Doors and star gate will close. Keep fingers clear.</p>` : "")) +
 (has(LSLEEP) ? swRow("sleep", isOn(LSLEEP), "Say “Sleep tight”", "Once, as the eyes close.") : "") + `</div>`;
 }
-// ---- animals and fruits, and the kids' page at #kids
+// ---- animals and fruits, and their picture page at #pictures (#kids still opens it, for old bookmarks)
 // Things: key, name, picture, light "r g b", accent on every third LED ("0 0 0" = off).
 const AST = "text_sensor/Animal: state";
 const THINGS = [["cow", "The cow", "🐄", "255 255 255", "0 0 0"], ["chicken", "The chicken", "🐔", "255 90 10", "255 255 255"], ["pig", "The pig", "🐖", "255 70 130"],
@@ -639,12 +639,12 @@ function kidsCard() {
 if (!has(AST)) return "";
 const fr = fruits();
 return key("kidsOpen", "kids", `<span class="kidsPics">${(fr ? [0, 2, 6, 3, 12, 13, 15, 16] : [0, 2, 6, 3, 7, 11]).map(i => pic(i)).join("")}</span>
-<span><b>${fr ? "Animals and fruits" : "Animals"}</b><small>Opens the children’s page: big pictures to tap, and Parker shows each one. To come back, hold the small corner button.</small></span>`, `class="kidsCard"`);
+<span><b>${fr ? "Animals and fruits" : "Animals"}</b><small>Opens the picture page: big pictures to tap, and Parker shows each one. To come back, hold the small corner button.</small></span>`, `class="kidsCard"`);
 }
-// The kids' page: a stage (what is on show), a shelf of picture tiles, and two hold-to-use corner controls for grown-ups.
+// The picture page: a stage (what is on show), a shelf of picture tiles, and two hold-to-use corner controls.
 const RING = `<svg class="ring" viewBox="0 0 48 48" aria-hidden=true><circle cx="24" cy="24" r="21" pathLength="100"/></svg>`;
-D.body.insertAdjacentHTML("beforeend", `<div id="kids" aria-label="Children’s page"><div id="kTop"><button id="kStage"></button>
-<div id="kCorner"><button id="kLeave" class="hold" aria-label="Back to the grown-ups’ page: hold 1.5 s">${RING}<svg class="ico" viewBox="0 0 24 24" aria-hidden=true><path d="M14 6l-6 6 6 6"/></svg></button>
+D.body.insertAdjacentHTML("beforeend", `<div id="kids" aria-label="Picture page"><div id="kTop"><button id="kStage"></button>
+<div id="kCorner"><button id="kLeave" class="hold" aria-label="Back to the main page: hold 1.5 s">${RING}<svg class="ico" viewBox="0 0 24 24" aria-hidden=true><path d="M14 6l-6 6 6 6"/></svg></button>
 <button id="kSound" class="hold" hidden>${RING}<svg class="ico" viewBox="0 0 24 24" aria-hidden=true><path class="spk" d="M4 9.5h4l5-4v13l-5-4H4z"/><path class="on" d="M16 9q2 3 0 6m2.5-8.5q4 5.5 0 11"/><path class="off" d="M16 9.5l5 5m0-5-5 5"/></svg></button></div></div>
 <div id="kTabs"></div><div id="kShelf" role="group"></div></div>`);
 let kids = false, shelf = 0, wish = null, taps = {}, kFr = false, kGrid = "", kShow = "", kSnd = "", kLast = "", holdT = 0, holdEl = null;
@@ -730,7 +730,7 @@ kGrid = kShow = kSnd = ""; wish = null;
 paint(true);
 }
 function leaveKids() { history.replaceState(null, "", location.pathname + location.search); setKids(false); scrollTo(0, 0); }
-const route = () => { if ((location.hash === "#kids") !== kids) setKids(!kids); };
+const route = () => { if ((location.hash === "#pictures" || location.hash === "#kids") !== kids) setKids(!kids); };
 function kidsTick(now) {
 if (link === "live" && !has(AST) && now - openedAt > 30000) leaveKids();
 else if (wish && now > wish.until && has(AST)) { wish = null; kidsPaint(); }   // before Animal: state is known the tap stays marked (its POST was taken)
@@ -1282,7 +1282,7 @@ case "cancel": dismiss(); return;
 case "testReview": $("guardHint").textContent = ""; reviewTest(); return;
 case "run": runTest(); return;
 case "gameStop": press("Stop the show"); break;
-case "kids": location.hash = "kids"; return;
+case "kids": location.hash = "pictures"; return;
 case "deliver": press("Delivery: door " + n); break;
 case "delivered": press("Delivery: delivered"); break;
 case "count": press("Delivery: count"); break;
